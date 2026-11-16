@@ -1,0 +1,646 @@
+import asyncio
+import hashlib
+from copy import deepcopy
+
+from app import engine
+from app.adapters import Clock, SimulatedDevice, SimulatedIntents, uid
+from app.catalog import PROFILE, procedure
+from app.errors import DomainError
+from app.models import SimulationConfig
+from app.storage import Database, encode
+
+
+class Service:
+    def __init__(self, settings, clock=None, device=None):
+        self.settings = settings
+        self.clock = clock or Clock()
+        self.device = device or SimulatedDevice()
+        if self.device.origin != "simulation":
+            raise ValueError("This release only supports explicit simulation adapters")
+        self.intents = SimulatedIntents()
+        self.db = Database(settings.data_dir / "handson.db")
+        self.tasks = set()
+        self.job_error = None
+        with self.db.transaction() as db:
+            if not self.db.get(db, "procedure", "kit-distance@1.0.0"):
+                self.db.put(db, "procedure", "kit-distance@1.0.0", procedure())
+            if not self.db.get(db, "system", "simulation"):
+                self.db.put(
+                    db,
+                    "system",
+                    "simulation",
+                    {
+                        **SimulationConfig().model_dump(),
+                        "sampleSequence": 0,
+                        "led": "off",
+                    },
+                )
+            # Never resume in-flight tasks, stale diagnostics or physical actions after restart.
+            for s in self.db.list(db, "session"):
+                if s["phase"] not in engine.TERMINAL:
+                    engine.hold(
+                        s,
+                        self.clock,
+                        "restart",
+                        {
+                            "code": "SERVICE_RESTARTED",
+                            "message": "서비스 재시작 후 재점검이 필요합니다.",
+                        },
+                    )
+                    s["clientSeenMonotonic"] = self.clock.monotonic()
+                    engine.touch(s, self.clock)
+                    self.db.put(db, "session", s["sessionId"], s)
+            self._led(db, False)
+
+    def _get(self, db, kind, identifier):
+        value = self.db.get(db, kind, identifier)
+        if value is None:
+            raise DomainError("NOT_FOUND", "대상을 찾을 수 없습니다.", 404)
+        return value
+
+    def get(self, kind, identifier):
+        with self.db.transaction() as db:
+            return self._get(db, kind, identifier)
+
+    def list(self, kind):
+        with self.db.transaction() as db:
+            return self.db.list(db, kind)
+
+    @staticmethod
+    def authorize_session(session, actor):
+        if actor != "expert-01" and session["operatorId"] != actor:
+            raise DomainError("FORBIDDEN", "다른 작업자의 세션입니다.", 403)
+
+    def session(self, identifier, actor):
+        s = self.get("session", identifier)
+        self.authorize_session(s, actor)
+        return s
+
+    def mutate(self, actor, request_id, scope, payload, operation):
+        fingerprint = hashlib.sha256(encode([scope, payload]).encode()).hexdigest()
+        with self.db.transaction() as db:
+            old = db.execute(
+                "SELECT fingerprint,status,response FROM requests WHERE actor=? AND id=?",
+                (actor, request_id),
+            ).fetchone()
+            if old:
+                if old[0] != fingerprint:
+                    raise DomainError(
+                        "REQUEST_CONFLICT", "같은 요청 ID에 다른 내용이 사용되었습니다."
+                    )
+                import json
+
+                return old[1], json.loads(old[2]), True
+            try:
+                status, body = operation(db)
+            except DomainError as exc:
+                status, body = exc.status, exc.body(request_id)
+            db.execute(
+                "INSERT INTO requests VALUES(?,?,?,?,?)",
+                (actor, request_id, fingerprint, status, encode(body)),
+            )
+            return status, body, False
+
+    def _read(self, db):
+        config = self._get(db, "system", "simulation")
+        config["sampleSequence"] += 1
+        self.db.put(db, "system", "simulation", config)
+        return self.device.read(config, self.clock, config["sampleSequence"])
+
+    def _led(self, db, on):
+        config = self._get(db, "system", "simulation")
+        result = self.device.set_led(on, config)
+        config["led"] = result["state"]
+        self.db.put(db, "system", "simulation", config)
+        return result
+
+    def health(self):
+        with self.db.transaction() as db:
+            config = self._get(db, "system", "simulation")
+        return {
+            "api": "alive",
+            "schemaVersion": "1.0",
+            "executionMode": "simulation",
+            "dataOrigin": "simulation",
+            "bootId": self.clock.boot_id,
+            "components": {
+                "storage": "ready",
+                "sensor": f"simulated:{config['scenario']}",
+                "led": config["led"],
+                "intent": "simulated:simulation-rules-v1",
+                "stt": "not_connected",
+                "tts": "not_connected",
+                "audio": "not_connected",
+                "jobs": "error" if self.job_error else "ready",
+            },
+            "hardwareVerified": False,
+            "maumConnected": False,
+        }
+
+    def latest(self):
+        with self.db.transaction() as db:
+            return self._read(db)
+
+    def configure(self, actor, request):
+        def operation(db):
+            config = self._get(db, "system", "simulation")
+            config.update(request.config.model_dump())
+            self.db.put(db, "system", "simulation", config)
+            for s in self.db.list(db, "session"):
+                if s["phase"] in {"running", "readyToExecute"}:
+                    issue = engine.sensor_issue(
+                        self._read(db), s["procedure"]["execution"], self.clock
+                    )
+                    if config["ledFailure"]:
+                        issue = {"code": "ACTUATOR_FAILURE", "message": "모의 LED 적용 실패입니다."}
+                    if issue:
+                        engine.hold(s, self.clock, request.requestId, issue)
+                        s["actuator"] = self._led(db, False)
+                        engine.touch(s, self.clock)
+                        self.db.put(db, "session", s["sessionId"], s)
+            return 200, {**config, "dataOrigin": "simulation"}
+
+        return self.mutate(
+            actor, request.requestId, "simulation.configure", request.model_dump(), operation
+        )
+
+    def create_session(self, actor, request):
+        def operation(db):
+            if actor != request.operatorId:
+                raise DomainError("FORBIDDEN", "인증된 작업자와 operatorId가 다릅니다.", 403)
+            active = [s for s in self.db.list(db, "session") if s["phase"] not in engine.TERMINAL]
+            if active:
+                raise DomainError(
+                    "DEVICE_BUSY",
+                    "이 회로의 미종료 세션을 먼저 재개·취소하세요.",
+                    sessionId=active[0]["sessionId"],
+                )
+            p = self._get(db, "procedure", f"{request.procedureId}@{request.procedureVersion}")
+            if p["approval"] != "approved" or p["workProfileId"] != request.workProfileId:
+                raise DomainError("INVALID_PROCEDURE", "승인된 키트 절차가 필요합니다.", 400)
+            s = {
+                "sessionId": uid("session"),
+                "operatorId": actor,
+                "source": "api",
+                "dataOrigin": "simulation",
+                "executionMode": "simulation",
+                "schemaVersion": "1.0",
+                "procedure": p,
+                "phase": "preparing",
+                "revision": 0,
+                "createdAt": self.clock.iso(),
+                "updatedAt": self.clock.iso(),
+                "checks": [
+                    {"id": c["id"], "checked": False, "confirmedAt": None, "evidenceId": None}
+                    for c in p["preparation"]
+                ],
+                "evidence": [],
+                "events": [],
+                "deviceChecks": [],
+                "pendingJob": None,
+                "holdReason": None,
+                "environmentId": "kit-lab",
+                "workProfile": deepcopy(PROFILE),
+                "clientSeenMonotonic": self.clock.monotonic(),
+                "bootId": self.clock.boot_id,
+            }
+            engine.event(s, self.clock, "sessionCreated", request.requestId)
+            self.db.put(db, "session", s["sessionId"], s)
+            return 201, s
+
+        return self.mutate(
+            actor, request.requestId, "session.create", request.model_dump(), operation
+        )
+
+    async def command(self, actor, identifier, request):
+        def operation(db):
+            s = self._get(db, "session", identifier)
+            self.authorize_session(s, actor)
+            if self.job_error and request.command.type not in {"pause", "cancel"}:
+                raise DomainError(
+                    "SERVICE_UNAVAILABLE", "백그라운드 작업 오류로 재시작·재점검이 필요합니다.", 503
+                )
+            if s["revision"] != request.expectedRevision:
+                raise DomainError(
+                    "REVISION_CONFLICT",
+                    "최신 세션을 조회한 뒤 새 요청을 보내세요.",
+                    currentRevision=s["revision"],
+                )
+            if len(s["events"]) >= 10000 and request.command.type not in {"pause", "cancel"}:
+                raise DomainError("SESSION_LIMIT", "세션 이벤트 한도에 도달했습니다.", 409)
+            status, error = 200, None
+            before = deepcopy(s)
+            try:
+                engine.apply_command(
+                    s,
+                    request.command.model_dump(),
+                    self.clock,
+                    request.requestId,
+                    lambda: self._read(db),
+                )
+            except DomainError as exc:
+                status, error = exc.status, exc
+                engine.event(
+                    s,
+                    self.clock,
+                    "commandRejected",
+                    request.requestId,
+                    issue={"code": exc.code, "message": exc.message},
+                )
+            s["clientSeenMonotonic"] = self.clock.monotonic()
+            if error is None or s["phase"] in {"held", "cancelled", "completed"}:
+                result = self._led(db, s["phase"] == "running")
+                s["actuator"] = result
+                engine.event(
+                    s,
+                    self.clock,
+                    "actuatorApplied" if result["success"] else "actuatorFailed",
+                    request.requestId,
+                    result=result,
+                )
+                if not result["success"]:
+                    # Preserve the last committed cursor; an unconfirmed actuator result cannot
+                    # commit measurement completion or terminal state.
+                    s = before
+                    s["actuator"] = result
+                    issue = {
+                        "code": "ACTUATOR_FAILURE",
+                        "message": "LED 적용 결과를 확인하지 못했습니다.",
+                    }
+                    engine.hold(s, self.clock, request.requestId, issue)
+                    engine.event(s, self.clock, "actuatorFailed", request.requestId, result=result)
+                    status, error = 423, DomainError(issue["code"], issue["message"], 423)
+            engine.touch(s, self.clock)
+            self.db.put(db, "session", identifier, s)
+            return (status, {**error.body(request.requestId), "session": s}) if error else (200, s)
+
+        status, body, replay = self.mutate(
+            actor,
+            request.requestId,
+            f"session.command:{identifier}",
+            request.model_dump(),
+            operation,
+        )
+        if not replay and status == 200 and body.get("pendingJob"):
+            self._spawn(self._job(identifier, body["pendingJob"]["jobId"]))
+        return status, body, replay
+
+    def _spawn(self, coro):
+        task = asyncio.create_task(coro)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def _job(self, identifier, job_id):
+        try:
+            s = self.get("session", identifier)
+            settling = s["procedure"]["execution"]["settlingSeconds"]
+            await asyncio.sleep(max(self.settings.job_delay, settling))
+            with self.db.transaction() as db:
+                s = self._get(db, "session", identifier)
+                job = s["pendingJob"]
+                if not job or job["jobId"] != job_id or s["phase"] in engine.TERMINAL:
+                    return
+                engine.finish_job(s, self.clock, lambda: self._read(db))
+                s["actuator"] = self._led(db, s["phase"] == "running")
+                if not s["actuator"]["success"]:
+                    engine.hold(
+                        s,
+                        self.clock,
+                        "job",
+                        {"code": "ACTUATOR_FAILURE", "message": "모의 LED 적용에 실패했습니다."},
+                    )
+                self.db.put(db, "session", identifier, s)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # No fabricated success or fallback to a different adapter after persistence failure.
+            self.job_error = "Background operation failed; inspect server logs and restart safely"
+            import logging
+
+            logging.getLogger(__name__).exception("Background job failed")
+            try:
+                with self.db.transaction() as db:
+                    s = self._get(db, "session", identifier)
+                    if (s.get("pendingJob") or {}).get("jobId") == job_id:
+                        engine.hold(
+                            s,
+                            self.clock,
+                            "job-error",
+                            {
+                                "code": "JOB_FAILED",
+                                "message": "측정 작업이 실패했습니다. 재시작·재점검하세요.",
+                            },
+                        )
+                        s["actuator"] = self._led(db, False)
+                        engine.touch(s, self.clock)
+                        self.db.put(db, "session", identifier, s)
+            except Exception:
+                logging.getLogger(__name__).exception("Could not persist failed job state")
+
+    def heartbeat(self, identifier, actor):
+        with self.db.transaction() as db:
+            s = self._get(db, "session", identifier)
+            self.authorize_session(s, actor)
+            s["clientSeenMonotonic"] = self.clock.monotonic()
+            self.db.put(db, "session", identifier, s)
+            return {"sessionId": identifier, "receivedAt": self.clock.iso()}
+
+    async def monitor(self):
+        while True:
+            await asyncio.sleep(0.25)
+            try:
+                with self.db.transaction() as db:
+                    for s in self.db.list(db, "session"):
+                        if s["phase"] != "running":
+                            continue
+                        try:
+                            issue = engine.sensor_issue(
+                                self._read(db), s["procedure"]["execution"], self.clock
+                            )
+                        except Exception:
+                            self.job_error = "Sensor adapter failed"
+                            issue = {
+                                "code": "ADAPTER_FAILURE",
+                                "message": "센서 어댑터가 실패했습니다. 재점검하세요.",
+                            }
+                        timeout = self.settings.heartbeat_timeout
+                        if timeout and self.clock.monotonic() - s["clientSeenMonotonic"] > timeout:
+                            issue = {
+                                "code": "CLIENT_DISCONNECTED",
+                                "message": "클라이언트 응답이 끊겼습니다.",
+                            }
+                        if issue:
+                            engine.hold(s, self.clock, "monitor", issue)
+                            s["actuator"] = self._led(db, False)
+                            engine.touch(s, self.clock)
+                            self.db.put(db, "session", s["sessionId"], s)
+            except Exception:
+                self.job_error = "Monitoring failed"
+
+    async def close(self):
+        for task in list(self.tasks):
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+        with self.db.transaction() as db:
+            for s in self.db.list(db, "session"):
+                if s["phase"] not in engine.TERMINAL:
+                    engine.hold(
+                        s,
+                        self.clock,
+                        "shutdown",
+                        {
+                            "code": "SERVICE_STOPPED",
+                            "message": "서비스 종료 후 재점검이 필요합니다.",
+                        },
+                    )
+                    engine.touch(s, self.clock)
+                    self.db.put(db, "session", s["sessionId"], s)
+            self._led(db, False)
+
+    def draft_create(self, actor, request):
+        def operation(db):
+            if not request.confirmedText.strip() or not request.title.strip():
+                raise DomainError("INVALID_REQUEST", "제목·확인 텍스트를 입력하세요.", 400)
+            if request.recordingId:
+                self._get(db, "recording", request.recordingId)
+            identifier = uid("procedure")
+            draft = {
+                "id": identifier,
+                "procedureId": identifier,
+                "title": request.title,
+                "description": request.confirmedText,
+                "confirmedText": request.confirmedText,
+                "recordingId": request.recordingId,
+                "environmentId": "kit-lab",
+                "version": "draft",
+                "status": "draft",
+                "revision": 0,
+                "steps": [
+                    {
+                        "id": "review-transcript",
+                        "title": "작업 설명 검토",
+                        "description": request.confirmedText,
+                        "needsReview": True,
+                    }
+                ],
+                "materials": [],
+                "precautions": [],
+                "pendingItems": ["단계를 검토하세요.", "거리·반복·안정화 기준을 지정하세요."],
+                "execution": None,
+                "dataOrigin": "simulation",
+                "generator": "simulation-template-v1",
+                "savedAt": self.clock.iso(),
+                "createdBy": actor,
+            }
+            self.db.put(db, "draft", identifier, draft)
+            return 201, draft
+
+        return self.mutate(
+            actor, request.requestId, "draft.create", request.model_dump(), operation
+        )
+
+    def draft_patch(self, actor, identifier, request):
+        def operation(db):
+            draft = self._get(db, "draft", identifier)
+            if draft["revision"] != request.expectedRevision:
+                raise DomainError("REVISION_CONFLICT", "최신 초안을 다시 조회하세요.")
+            draft.update(
+                steps=[s.model_dump() for s in request.steps],
+                pendingItems=request.pendingItems,
+                execution=request.execution.model_dump(),
+                revision=draft["revision"] + 1,
+                savedAt=self.clock.iso(),
+            )
+            self.db.put(db, "draft", identifier, draft)
+            return 200, draft
+
+        return self.mutate(
+            actor, request.requestId, f"draft.patch:{identifier}", request.model_dump(), operation
+        )
+
+    def approve(self, actor, identifier, request):
+        def operation(db):
+            draft = self._get(db, "draft", identifier)
+            if draft["revision"] != request.expectedRevision:
+                raise DomainError("REVISION_CONFLICT", "최신 초안을 다시 조회하세요.")
+            if (
+                draft["pendingItems"]
+                or any(s["needsReview"] for s in draft["steps"])
+                or not draft["execution"]
+            ):
+                raise DomainError(
+                    "REVIEW_REQUIRED", "미확정 항목·단계·실행 기준을 먼저 검토하세요.", 422
+                )
+            versions = [p for p in self.db.list(db, "procedure") if p["procedureId"] == identifier]
+            version = f"{len(versions) + 1}.0.0"
+            p = procedure(identifier, version, draft["title"], draft["execution"])
+            p.update(
+                steps=[s["description"] for s in draft["steps"]],
+                stepCount=len(draft["steps"]),
+                description=draft["description"],
+                approvedBy=actor,
+                approvedAt=self.clock.iso(),
+                approvalReason=request.reason,
+                draftRevision=draft["revision"],
+            )
+            self.db.put(db, "procedure", f"{identifier}@{version}", p)
+            return 201, p
+
+        return self.mutate(
+            actor,
+            request.requestId,
+            f"procedure.approve:{identifier}",
+            request.model_dump(),
+            operation,
+        )
+
+    def save_transcript(self, actor, request):
+        def operation(db):
+            self._get(db, "recording", request.recordingId)
+            data = {
+                "recordingId": request.recordingId,
+                "text": request.text,
+                "dataOrigin": "simulation",
+                "providedBy": actor,
+                "savedAt": self.clock.iso(),
+            }
+            self.db.put(db, "fixtureTranscript", request.recordingId, data)
+            return 200, data
+
+        return self.mutate(
+            actor, request.requestId, "simulation.transcript", request.model_dump(), operation
+        )
+
+    def transcribe(self, actor, request):
+        def operation(db):
+            self._get(db, "recording", request.recordingId)
+            fixture = self.db.get(db, "fixtureTranscript", request.recordingId)
+            if not fixture:
+                raise DomainError(
+                    "STT_NOT_CONNECTED",
+                    "마음AI STT 미연결입니다. 모의 텍스트를 먼저 등록하세요.",
+                    503,
+                )
+            result = {
+                "id": uid("transcription"),
+                "recordingId": request.recordingId,
+                "status": "completed",
+                "text": fixture["text"],
+                "dataOrigin": "simulation",
+                "provider": "explicit-transcript-fixture",
+                "completedAt": self.clock.iso(),
+            }
+            self.db.put(db, "transcription", result["id"], result)
+            return 201, result
+
+        return self.mutate(
+            actor, request.requestId, "transcription.create", request.model_dump(), operation
+        )
+
+    def review(self, actor, identifier, request):
+        def operation(db):
+            s = self._get(db, "session", identifier)
+            if s["phase"] != "completed":
+                raise DomainError("INVALID_STATE", "완료된 결과만 검토할 수 있습니다.")
+            review = {
+                "id": uid("review"),
+                "sessionId": identifier,
+                "reviewedBy": actor,
+                "reviewedAt": self.clock.iso(),
+                "decision": request.decision,
+                "comment": request.comment,
+            }
+            s.setdefault("reviews", []).append(review)
+            engine.event(s, self.clock, "resultReviewed", request.requestId, review=review)
+            engine.touch(s, self.clock)
+            self.db.put(db, "session", identifier, s)
+            return 200, review
+
+        return self.mutate(
+            actor, request.requestId, f"result.review:{identifier}", request.model_dump(), operation
+        )
+
+    def homes(self, actor):
+        sessions = self.list("session")
+        procedures = self.list("procedure")
+        if actor == "expert-01":
+            return {
+                "displayName": "숙련자",
+                "dataOrigin": "simulation",
+                "procedures": [
+                    {
+                        "id": p["procedureId"],
+                        "title": p["title"],
+                        "status": p["status"],
+                        "version": p["version"],
+                        "updatedLabel": p.get("approvedAt", p.get("savedAt")),
+                        "summary": "모의 실행용 절차",
+                    }
+                    for p in procedures + self.list("draft")
+                ],
+                "results": [
+                    {
+                        "id": s["sessionId"],
+                        "procedureId": s["procedure"]["procedureId"],
+                        "procedureTitle": s["procedure"]["title"],
+                        "studentName": s["operatorId"],
+                        "deviceName": "Orange Pi (simulation)",
+                        "status": "reviewed" if s.get("reviews") else "pending",
+                        "summary": f"유효 측정 {self.count(s)}회",
+                        "submittedLabel": s["updatedAt"],
+                    }
+                    for s in sessions
+                    if s["phase"] == "completed"
+                ],
+                "recentWork": [],
+            }
+        own = [s for s in sessions if s["operatorId"] == actor]
+        active = next((s for s in own if s["phase"] not in engine.TERMINAL), None)
+        return {
+            "researcherName": "작업자",
+            "deviceStatus": "connected",
+            "dataOrigin": "simulation",
+            "ongoingSession": {
+                "id": active["sessionId"],
+                "title": active["procedure"]["title"],
+                "procedureVersion": active["procedure"]["version"],
+                "environmentId": "kit-lab",
+                "deviceId": "orange-pi-01",
+                "status": "held" if active["phase"] == "held" else "running",
+                "savedAtLabel": active["updatedAt"],
+                "conditionProgress": self.count(active),
+                "completedCycles": self.count(active),
+                "totalCycles": self.total(active),
+            }
+            if active
+            else None,
+            "approvedProcedures": [
+                {
+                    "id": p["procedureId"],
+                    "title": p["title"],
+                    "version": p["version"],
+                    "equipmentLabel": "지급 키트",
+                    "stepCount": p["stepCount"],
+                }
+                for p in procedures
+            ],
+            "recentResults": [
+                {
+                    "id": s["sessionId"],
+                    "sessionId": s["sessionId"],
+                    "title": s["procedure"]["title"],
+                    "completedAtLabel": s["completedAt"],
+                    "status": "complete",
+                }
+                for s in own
+                if s["phase"] == "completed"
+            ],
+        }
+
+    @staticmethod
+    def count(s):
+        return sum(a["status"] == "valid" for a in (s.get("execution") or {}).get("attempts", []))
+
+    @staticmethod
+    def total(s):
+        return sum(c["repetitions"] for c in s["procedure"]["execution"]["conditions"])
