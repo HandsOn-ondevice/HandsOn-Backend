@@ -1,0 +1,50 @@
+import os
+from dataclasses import dataclass
+from math import isfinite
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path = Path("data")
+    mode: str = "simulation"
+    operator_token: str = "demo-operator-token"
+    expert_token: str = "demo-expert-token"
+    cors_origins: tuple[str, ...] = ("http://localhost:8081", "http://localhost:19006")
+    job_delay: float = 0.05
+    heartbeat_timeout: float = 60
+    max_upload_bytes: int = 25 * 1024 * 1024
+
+    def __post_init__(self):
+        if self.mode != "simulation":
+            raise ValueError("Only simulation is implemented; hardware mode must not fake readings")
+        if not self.operator_token or not self.expert_token:
+            raise ValueError("Both local access tokens must be configured")
+        if self.operator_token == self.expert_token:
+            raise ValueError("Operator and expert tokens must differ")
+        if (
+            not isfinite(self.job_delay)
+            or not isfinite(self.heartbeat_timeout)
+            or self.job_delay < 0
+            or self.heartbeat_timeout < 0
+            or self.max_upload_bytes < 1
+        ):
+            raise ValueError("Invalid service limits")
+
+    @classmethod
+    def from_env(cls):
+        return cls(
+            data_dir=Path(os.getenv("HANDSON_DATA_DIR", "data")),
+            mode=os.getenv("HANDSON_MODE", "simulation"),
+            operator_token=os.getenv("HANDSON_OPERATOR_TOKEN", "demo-operator-token"),
+            expert_token=os.getenv("HANDSON_EXPERT_TOKEN", "demo-expert-token"),
+            cors_origins=tuple(
+                x.strip()
+                for x in os.getenv(
+                    "HANDSON_CORS_ORIGINS", "http://localhost:8081,http://localhost:19006"
+                ).split(",")
+                if x.strip()
+            ),
+            job_delay=float(os.getenv("HANDSON_JOB_DELAY", "0.05")),
+            heartbeat_timeout=float(os.getenv("HANDSON_HEARTBEAT_TIMEOUT", "60")),
+        )
