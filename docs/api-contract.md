@@ -1,0 +1,125 @@
+# 앱·장치 연동 계약 v1
+
+Base URL: `http://<서버 LAN IP>:8080/api/v1`. 모든 데이터는 현재 `simulation`입니다. `/docs`에서 요청 스키마를 확인할 수 있습니다. 이 문서는 backend 저장소 기준이며 프론트엔드에 실제 Repository를 주입하는 작업은 아직 하지 않았습니다.
+
+## 프론트엔드에서 연결할 경계
+
+| 프론트엔드 기능 | 서버 API |
+|---|---|
+| 환경 선택 | `GET /environments` |
+| 연구생·숙련자 홈 | `GET /home/student`, `GET /home/expert` |
+| 승인 절차 | `GET /procedures`, `GET /procedures/{id}?version=1.0.0` |
+| 세션 생성 | `POST /sessions` |
+| 세션 조회 | `GET /sessions/{id}` |
+| 세션 명령 | `POST /sessions/{id}/commands` |
+| 구독 | HTTP polling 또는 `/ws/v1/sessions/{id}` |
+| 명령 모의 해석 | `POST /sessions/{id}/voice/interpret` |
+| 결과·이력 | `GET /results/{sessionId}`, `GET /sessions/{id}/history` |
+| 기록 내보내기 | `GET /sessions/{id}/export?format=json` 또는 `csv` |
+| 숙련자 결과 검토 | `POST /results/{sessionId}/reviews` |
+| 녹음·STT | `POST /recordings`, `POST /transcriptions`, `GET /transcriptions/{id}` |
+| 초안·승인 | `POST /procedures/drafts`, `GET/PATCH /procedures/{id}/draft`, `POST /procedures/{id}/approve` |
+
+환경 ID는 **`kit-lab`**, 작업 프로필 ID는 **`kit-distance-v1`**, 기본 절차 ID는 **`kit-distance`**입니다. 프론트엔드의 `demo-embedded-iot`, `demo-session-led-m03`, `LED-M03`, `bh1750` 등을 실제 키트 ID로 바꿔야 합니다. 모의 조도·전압·전류 카드도 그대로 남기지 말고 거리·cm를 표시합니다.
+
+`contracts/handson-client.ts`는 독립적인 HTTP·polling 클라이언트 예제입니다. 기존 `WorkflowRepository` 타입과 완전히 같은 타입인 척하지 않습니다. 아래 차이를 화면 담당과 확장·매핑한 뒤 사용합니다.
+
+## 기존 앱 타입과 달라지는 부분
+
+- `phase`: `preparing | awaitingDeviceCheck | readyToExecute | running | held | completed | cancelled`. 기존 앱의 4개 상태만으로 보류·완료·취소를 표현하지 않습니다.
+- `procedure.execution.provenance`: **`approved`**. 현재 앱의 `'mock-draft'` 고정을 확장해야 합니다.
+- `dataOrigin: simulation`과 `executionMode: simulation`을 앱에 표시합니다. `source: api`는 실측 표시가 아닙니다.
+- `procedure.deviceId=kit-circuit-01`은 실험 대상이고, `procedure.deviceCheck.deviceId=orange-pi-01`은 게이트웨이입니다.
+- 현재 앱이 가진 전체 `ProcedureSnapshot` 대신 **ID·승인 버전**으로 서버에 요청합니다. 서버가 저장된 원본을 조회합니다.
+- 새 이벤트·근거(action/type)는 완료·보류·재시작·장치 적용·검토 등으로 확장되어 있습니다.
+- 복구 점검 성공 후 `execution.needsRemeasurement=true`입니다. `recoveryCheck` 측정은 회차 완료 근거가 아닙니다.
+- API 조회가 정상이어도 `pendingJob`·센서 오류·`holdReason`을 함께 처리합니다.
+
+## 세션 생성과 명령
+
+```json
+{
+  "requestId": "create-session-001",
+  "operatorId": "operator-01",
+  "procedureId": "kit-distance",
+  "procedureVersion": "1.0.0",
+  "workProfileId": "kit-distance-v1"
+}
+```
+
+세션 생성 성공은 `201`과 세션 스냅샷입니다. 한 회로에 미종료 세션이 있으면 `409 DEVICE_BUSY`와 해당 ID를 반환합니다. 준비 단계는 센서 오류여도 생성·진행할 수 있습니다. 실제 측정 시작은 점검 통과가 필요합니다.
+
+```json
+{
+  "requestId": "command-001",
+  "expectedRevision": 0,
+  "command": {"type": "setPreparationCheck", "checkId": "materials", "checked": true}
+}
+```
+
+`materials`, `device`, `powerOff`, `wiring`, `distance`는 사람 확인입니다. `communication`은 서버 점검 결과만 바꿀 수 있습니다. 전부 체크한 뒤 `completePreparation`, `startDeviceCheck` 순서로 요청합니다. 점검 접수는 **checking인 상태를 먼저 반환**하며 polling·WebSocket으로 최종 응답을 받습니다.
+
+명령 목록:
+
+| type | 추가 필드·조건 |
+|---|---|
+| `setPreparationCheck` | `checkId`, boolean `checked`; preparing에서만 |
+| `completePreparation` | 사람 확인 5개 |
+| `startDeviceCheck` | 준비 완료; 이전 점검 효력을 즉시 초기화 |
+| `startExecution` | 유효 기간 내 점검 통과 + 현재 센서 재검사 |
+| `requestExecutionSample` | 현재 `cursorId`; 서버가 안정화 시간 후 새 측정 |
+| `completeExecutionStep` | 현재 `cursorId`, 최신 ready 상태 `sampleAttemptId` |
+| `pause` / `resume` / `cancel` | 동일 commands 경로 사용; 별도 pause/resume 경로 없음 |
+| `requestRecovery` | 현재 `cursorId`, 실패한 `blockedAttemptId` |
+| `requestRecoveryRemeasurement` | 현재 `cursorId`, recovered 상태 `recoveryId` |
+| `requestVoiceClarification` | 현재 `cursorId`, 1~200자 `utterance` |
+| `resolveVoiceClarification` | `commandId`, `choice: repeatGuidance | remeasure | doNothing` |
+| `dismissVoiceClarification` | 현재 `commandId` |
+
+`resume`은 새 센서 점검을 하고 예전 측정을 완료 근거로 사용하지 않습니다. 일반 일시정지 뒤에는 새 `requestExecutionSample`, 복구 점검 뒤에는 `requestRecoveryRemeasurement`를 요청합니다. 모든 명령은 최신 revision으로 보내야 합니다.
+
+## 오류와 재전송 규칙
+
+상태 변경 요청의 `requestId`는 사용자 동작마다 새로 만들고, **응답 유실로 같은 요청을 재전송할 때 유지**합니다. 세션·명령 API의 선택적 `Idempotency-Key`는 본문 ID와 같아야 합니다. 녹음 업로드는 본문 JSON이 없으므로 헤더가 필수입니다.
+
+- 같은 actor·ID·내용은 저장된 **원래 HTTP 상태·스냅샷**을 반환합니다. `X-Idempotent-Replay: true`입니다. 현재 상태는 별도 GET으로 동기화합니다.
+- 같은 ID·다른 경로/내용은 `409 REQUEST_CONFLICT`입니다.
+- 새 요청의 revision이 오래되면 `409 REVISION_CONFLICT`입니다. GET 후 사람이 요청을 다시 결정할 때 새 ID를 만듭니다.
+- 동일 명령 ID는 DB 재시작 후에도 재적용되지 않습니다. 현재 자동 만료 정책은 없습니다.
+- 규칙 거절도 감사 이벤트로 저장되어 revision이 증가할 수 있습니다. 오류 응답의 `session` 또는 GET으로 동기화합니다.
+- `423`은 센서·장치·점검 기준에 따른 차단입니다. `422`는 입력 오류 또는 명확화/검토 필요, `503`은 저장소·STT·TTS 준비 실패입니다.
+- DB 트랜잭션 실패 시 성공으로 응답하지 않습니다. 장치 적용 실패도 완료·취소 확정을 막습니다.
+
+오류 형식:
+
+```json
+{
+  "error": {
+    "code": "SENSOR_STALE",
+    "message": "측정값이 오래되었습니다.",
+    "retryable": true,
+    "requestId": "command-001",
+    "details": {}
+  }
+}
+```
+
+## polling과 WebSocket
+
+polling은 `GET /sessions/{id}`를 0.5초 정도 간격으로 조회하고 revision이 바뀌면 화면을 갱신합니다. 화면에서 떠나면 구독을 해제합니다. 기본 heartbeat 만료는 **60초**이며, 작업자 앱은 활성 세션에 `POST /sessions/{id}/heartbeat`를 15초마다 보내거나 WS 메시지 `{"type":"heartbeat"}`를 보냅니다. HTTP GET만으로 연결 생존을 갱신하지 않습니다. 개발 시 `HANDSON_HEARTBEAT_TIMEOUT=0`으로 이 정책을 끌 수 있습니다.
+
+WebSocket URL은 **`ws://<server>:8080/ws/v1/sessions/{id}`**입니다. 연결 후 10초 내 첫 프레임:
+
+```json
+{"token":"demo-operator-token","lastEventSequence":0}
+```
+
+Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으로 sequence를 보냅니다. 토큰을 URL query에 넣지 않습니다. 서버는 누락 이벤트를 `eventType: session.event`, 최신 스냅샷을 `eventType: session.state`로 보냅니다. 이벤트 sequence는 세션별 1부터 증가하며 DB에 저장됩니다. 잘못된 큰 sequence에는 `resync.required`와 스냅샷을 보냅니다. 현재 이력 자동 만료는 없습니다. 연결이 끊기면 마지막 sequence로 재연결합니다.
+
+## 음성·초안 경계
+
+`voice/interpret`에는 `{"text":"완료했어"}`처럼 이미 확보한 텍스트를 보냅니다. 제한된 문장 매칭 fixture이며 STT·LLM이 아닙니다. 반환된 `command`가 있더라도 아직 실행되지 않았습니다. 사람 확인 후 `expectedRevision`·새 request ID와 함께 동일 commands API로 보냅니다. 센서 검증을 우회하지 않습니다. 부정·모호한 문장에는 clarification을 반환합니다.
+
+녹음은 `/recordings`로 multipart `file`을 올립니다. 파일 ID·sha256을 저장하고 원본은 인증된 `/recordings/{id}/audio`로 받습니다. STT는 미연결입니다. 개발 시험을 하려면 숙련자 권한으로 `/simulation/transcripts`에 `{requestId, recordingId, text}`를 등록하고, `/transcriptions`에 `{requestId, recordingId}`를 요청합니다. 결과는 fixture 텍스트이며 실제 인식으로 표시하지 않습니다.
+
+초안 생성은 `{requestId,title,confirmedText,recordingId?}`를 받습니다. 모의 초안은 입력 설명을 보존하고 needsReview·pendingItems를 남깁니다. 검토 PATCH에서 단계 검토와 실행 기준을 입력하고 pendingItems를 비운 뒤 승인합니다. 승인할 때마다 새 불변 버전이 생기며 진행 중 세션에는 기존 버전이 유지됩니다. 결과 재측정 요청 검토도 기존 완료 세션을 다시 열거나 과거 측정을 지우지 않습니다. 필요하면 새 세션을 만듭니다.
