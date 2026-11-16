@@ -12,9 +12,11 @@
 | Orange Pi 5 Plus 모의 시연 | 팀원 실행 결과 확인. completed, completedCycles=3, recovery=recovered, historyEvents=43 |
 | OpenAPI 생성 | 통과. 세션·측정 응답 및 명령 입력 스키마 저장 |
 | SQLite 온라인 백업 | 자동 테스트에서 세션 포함·무결성·덮어쓰기 차단 확인 |
-| Python 3.11·Linux CI | workflow 작성. 원격 CI는 아직 실행하지 않음 |
+| Linux·Python 3.11/3.13 CI | 두 환경 모두 Ruff·48개 테스트·OpenAPI 재생성 비교 통과 |
 
 HTTP 시연은 `127.0.0.1:18080`의 임시 서버와 별도 `/tmp` DB에서 실행했고, 검증 후 서버를 종료했습니다. 프로젝트 기본 데이터 DB를 지우거나 사용자 장치를 변경하지 않았습니다. 저장된 OpenAPI는 `contracts/openapi.json`, 재현 스크립트는 `scripts/demo.py`입니다.
+
+GitHub에 업로드한 `0487c20` 기준 [PR CI 실행 결과](https://github.com/HandsOn-ondevice/HandsOn-Backend/actions/runs/43827427577)에서 Python 3.11과 3.13 검증 성공을 확인했습니다. API PR에 커밋된 파일만 별도 폴더에 구성한 테스트도 48개 통과했습니다. 이후 커밋의 현재 결과는 해당 PR의 Checks를 확인합니다.
 
 자동 시험에는 다음을 포함합니다.
 
