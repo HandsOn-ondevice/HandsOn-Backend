@@ -1,0 +1,40 @@
+# 로컬 검증 결과
+
+검증일: 2026-11-16 (Asia/Seoul). 자동 테스트는 macOS·CPython 3.13.5와 `uv.lock` 고정 의존성으로 실행했습니다. 이후 팀원이 전달한 터미널 결과로 Orange Pi 5 Plus에서 모의 센서 HTTP 시연 성공도 확인했습니다. 실제 GPIO·마음AI·Android 앱 통합은 아직 검증하지 않았습니다.
+
+| 검사 | 결과 |
+|---|---|
+| `pytest -q` | **48 passed**, 17.06초 |
+| `ruff check app tests scripts` | 통과 |
+| `ruff format --check app tests scripts` | 통과, 19개 Python 파일 |
+| TypeScript 클라이언트 strict 타입 검사 | 통과 (`es2022`, `dom`, bundler resolution) |
+| 실제 Uvicorn HTTP 시연 | 통과. timeout→보류→복구→재측정→유효 3회 완료, 이벤트 43개 |
+| Orange Pi 5 Plus 모의 시연 | 팀원 실행 결과 확인. completed, completedCycles=3, recovery=recovered, historyEvents=43 |
+| OpenAPI 생성 | 통과. 세션·측정 응답 및 명령 입력 스키마 저장 |
+| SQLite 온라인 백업 | 자동 테스트에서 세션 포함·무결성·덮어쓰기 차단 확인 |
+| Python 3.11·Linux CI | workflow 작성. 원격 CI는 아직 실행하지 않음 |
+
+HTTP 시연은 `127.0.0.1:18080`의 임시 서버와 별도 `/tmp` DB에서 실행했고, 검증 후 서버를 종료했습니다. 프로젝트 기본 데이터 DB를 지우거나 사용자 장치를 변경하지 않았습니다. 저장된 OpenAPI는 `contracts/openapi.json`, 재현 스크립트는 `scripts/demo.py`입니다.
+
+자동 시험에는 다음을 포함합니다.
+
+- 정상 3회 측정과 명시적 사람 확인, 센서 근거·이벤트·결과 저장.
+- 준비 중 센서 부재 허용과 측정 시작 차단.
+- 미연결·timeout·오류·stale·frozen·범위 이탈·단위 오류·null·미래 시각 차단.
+- 동일 수치의 새로운 관측은 정상 처리, 오래된 측정의 완료 요청은 보류.
+- 실패한 회차 보존, 복구 실패 재시도, 복구 점검값의 완료 사용 금지, 별도 재측정.
+- request ID 중복·내용 충돌·revision 충돌·동시 요청·회차/측정 ID 불일치.
+- 점검 TTL, 일시정지 후 새 측정, 취소 뒤 늦은 비동기 결과 무시.
+- 서버 종료·재시작과 점검 진행 중 재시작 후 보류·커서·기록 복원.
+- heartbeat 만료와 백그라운드 작업 실패의 보류.
+- 저장 실패의 트랜잭션 롤백, 마지막 LED 끄기 실패 시 완료 미확정.
+- 인증·역할 권한, 클라이언트의 전체 승인 스냅샷 위조 입력 거절.
+- 초안 미검토 승인 차단, 기준 검증, 승인 버전과 진행 세션 스냅샷 불변.
+- 녹음 중복 업로드·빈 파일·형식·크기, 원본 조회, 명시적 모의 STT.
+- WebSocket 인증·이벤트 재전송·heartbeat, 결과 검토·CSV/JSON 내보내기.
+
+테스트 의존성의 Starlette TestClient에서 `httpx` 대신 `httpx2` 사용을 권장하는 deprecation 경고 1건이 있습니다. 테스트는 통과했으며 실제 서버 요청 실패는 아닙니다. 이 경고를 숨기지는 않았습니다.
+
+확인된 보드 정보는 Orange Pi 5 Plus, 표시 메모리 약 16GB, Orange Pi 1.2.2 Jammy, Linux 6.1.99-rockchip-rk3588입니다. 기본 Python은 3.10.12였고, 안내한 별도 Python 환경 설치 후 모의 HTTP 시연이 성공했다는 결과를 받았습니다. 보드의 정확한 설치 Python 패치 버전과 48개 전체 테스트는 원격으로 다시 확인하지 않았습니다.
+
+다음 실물 통합 검증은 별도로 필요합니다: 센서 핀맵·전압·실측 주기, LED 실제 적용, 마이크·스피커, 마음AI SDK, 실제 Android Repository 연결, 자동 실행·재부팅, 인터넷·개발 PC 없이 실행되는 설치 빌드.

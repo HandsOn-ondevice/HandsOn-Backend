@@ -1,0 +1,20 @@
+[Unit]
+Description=HandsOn simulated edge backend
+After=network.target
+
+[Service]
+Type=simple
+User=handson
+WorkingDirectory=/opt/handson/HandsOn-Backend
+EnvironmentFile=/etc/handson/handson.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/handson/HandsOn-Backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+StateDirectory=handson
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

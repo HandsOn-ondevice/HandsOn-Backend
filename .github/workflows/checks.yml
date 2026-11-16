@@ -1,0 +1,29 @@
+name: 백엔드 검증
+on: [push, pull_request]
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }} 검증
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.13']
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v4
+      - name: Python 및 uv 준비
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - name: 고정 의존성 설치
+        run: uv sync --frozen
+      - name: 코드 정적 검사
+        run: uv run ruff check app tests scripts
+      - name: 코드 형식 검사
+        run: uv run ruff format --check app tests scripts
+      - name: API 및 실행 규칙 테스트
+        run: uv run pytest -q
+      - name: API 계약 재생성
+        run: uv run python scripts/export_contract.py
+      - name: API 계약 변경 누락 확인
+        run: git diff --exit-code contracts/openapi.json
