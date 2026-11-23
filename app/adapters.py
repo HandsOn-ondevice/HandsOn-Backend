@@ -679,3 +679,79 @@ def playable_wav(audio):
         and frames > 0
         and len(data) == frames * channels * width
     )
+
+
+class DraftUnavailable(Exception):
+    """The board agent could not structure the transcript; the template draft is used instead."""
+
+
+class BoardDraft:
+    """Step and criteria structure from the on-device agent (HandsOn-AI agent_service).
+
+    POST /v1/agent/draft on the same board turns a confirmed transcript into reviewable steps
+    and suggested execution criteria. Materials and precautions are not taken from it; they
+    stay with draft_content's labelled-list rules.
+    """
+
+    def __init__(self, url, token, timeout=10.0):
+        if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
+            raise ValueError("HANDSON_AGENT_URL must be a loopback http URL on this board")
+        if not token:
+            raise ValueError("HANDSON_AGENT_TOKEN_FILE must contain the agent token")
+        self.url = url.rstrip("/") + "/v1/agent/draft"
+        self.token = token
+        self.timeout = timeout
+
+    def structure(self, text):
+        request = urllib.request.Request(
+            self.url,
+            data=json.dumps({"text": text}, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.token},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                result = json.load(response)
+        except (OSError, ValueError) as exc:
+            raise DraftUnavailable(type(exc).__name__) from exc
+        return checked_draft_structure(result)
+
+
+def checked_draft_structure(result):
+    """Keep only well-formed steps, pending items and an optional execution dict."""
+    if not isinstance(result, dict) or result.get("executionPerformed") is not False:
+        raise DraftUnavailable("not a proposal-only draft structure")
+    steps = result.get("steps")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 50:
+        raise DraftUnavailable("draft structure needs 1-50 steps")
+    clean, ids = [], set()
+    for step in steps:
+        if not isinstance(step, dict):
+            raise DraftUnavailable("step is not an object")
+        sid, title, text = step.get("id"), step.get("title"), step.get("description")
+        if not (isinstance(sid, str) and sid and isinstance(title, str) and title.strip()):
+            raise DraftUnavailable("step needs id and title")
+        if not isinstance(text, str) or not text.strip() or sid in ids:
+            raise DraftUnavailable("step needs a description and a unique id")
+        ids.add(sid)
+        clean.append(
+            {
+                "id": sid[:128],
+                "title": title[:120],
+                "description": text[:10000],
+                "needsReview": True,
+            }
+        )
+    pending = result.get("pendingItems", [])
+    if not isinstance(pending, list) or not all(isinstance(x, str) and x for x in pending):
+        raise DraftUnavailable("pendingItems must be strings")
+    execution = result.get("execution")
+    if execution is not None and not isinstance(execution, dict):
+        raise DraftUnavailable("execution must be an object or null")
+    method = result.get("method")
+    return {
+        "steps": clean,
+        "pendingItems": pending[:40],
+        "execution": execution,
+        "method": method if isinstance(method, str) else "unknown",
+    }

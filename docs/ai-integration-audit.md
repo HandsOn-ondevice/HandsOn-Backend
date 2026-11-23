@@ -7,7 +7,7 @@
 | 숙련자 녹음 업로드 → 원본 저장 | POST /recordings | M4A의 audio/mp4·audio/m4a 외 audio/x-m4a도 동일 파일 검증 후 허용 |
 | 저장 녹음 → STT | POST /transcriptions → 8768 /v1/stt/transcribe | 실제 STT 경로 유지, NaN·무한대·음수 duration 응답을 503으로 거절 |
 | 원문 → 규칙 초안 | POST /procedures/drafts | PR #24의 준비물·주의사항 생성/수정/승인 보존, generation.modelCalled=false 명시 |
-| 원문 → AI 초안 | 같은 POST → 별도 생성기 /v1/procedures/draft | 전용 게이트웨이·응답 검증·멱등성·동시 중복 방지 추가. 실제 AI 생성 서비스는 아직 없음 |
+| 원문 → AI 초안 | 같은 POST → 별도 생성기 /v1/procedures/draft | 전용 게이트웨이·응답 검증·멱등성·동시 중복 방지 추가. PR #28의 /v1/agent/draft 어댑터도 보존하며 별도 생성기는 선택 사항 |
 | 텍스트/짧은 녹음 → 명령 제안 | voice/interpret 및 voice/audio → 8767 | startExecution 누락, 현재 커서에 묶인 명확화 요청, 일반/복구 후 재측정 명령 연결 보완 |
 | 사람 확인 → 실제 명령 | POST /sessions/{id}/commands | 기존 역할·소유권·revision·센서 검증 유지. AI 응답만으로 실행하지 않음 |
 | 안내 문장 → 음성 파일 | POST /speech → 8768 /v1/tts/synthesize | WAV 응답 OpenAPI를 JSON이 아닌 binary audio/wav로 표시 |
@@ -23,13 +23,13 @@
 
 ## 전용 AI 초안 생성 게이트웨이
 
-기존 8767 에이전트는 명령 해석용입니다. 확인한 HandsOn-AI main에는 절차 초안 생성 API가 없으며, 명령용 LoRA/grammar를 임의로 초안 생성기로 바꾸지 않았습니다. **아래 경로는 AI 팀과 맞추기 위한 새 계약이고 현재 실행 중인 서비스라고 주장하지 않습니다.**
+PR #28 이후 기존 에이전트의 /v1/agent/draft 초안 구조화 경로가 추가됐습니다. auto 모드에서는 별도 생성기가 없을 때 이 경로를 보존합니다. stepExtraction.method/source로 출처를 확인하며, 이를 실제 LLM 추론으로 일괄 표시하지 않습니다. **아래 경로는 AI 팀과 맞추기 위한 새 계약이고 현재 실행 중인 서비스라고 주장하지 않습니다.**
 
 실제 생성기가 준비되면 HANDSON_DRAFT_URL(루프백 HTTP 호스트와 실제 포트), HANDSON_DRAFT_TOKEN_FILE을 설정합니다. 기존 8767/8768 주소를 생성기로 가정해 넣지 않습니다.
 
 POST /procedures/drafts의 generationMode:
 
-- auto(기본): 생성기 설정이 없으면 명시적인 규칙 초안, 있으면 생성기 호출
+- auto(기본): 별도 생성기 설정이 있으면 호출하고, 없으면 기존 agent/draft 구조화 경로를 사용하며 실패 시 검토용 규칙 초안
 - rules: 항상 규칙 초안
 - ai: 생성기 없으면 503 DRAFT_NOT_CONNECTED. 생성기 오류·잘못된 응답은 503 DRAFT_UNAVAILABLE이며 규칙 결과를 AI 결과처럼 대체하지 않음
 

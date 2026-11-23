@@ -4,9 +4,12 @@ import threading
 from copy import deepcopy
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from app import cleanup, draft_content, engine, resumption
 from app.adapters import (
     AgentIntents,
+    BoardDraft,
     BoardStt,
     BoardTts,
     Clock,
@@ -17,10 +20,13 @@ from app.adapters import (
     SttUnavailable,
     uid,
 )
+from app.adapters import (
+    DraftUnavailable as AgentDraftUnavailable,
+)
 from app.catalog import LEGACY_POLICY, POLICY, PROFILE, procedure
 from app.draft_generator import BoardDrafts, DraftUnavailable
 from app.errors import DomainError
-from app.models import CURRENT_KIT_VERSION, SimulationConfig
+from app.models import CURRENT_KIT_VERSION, ExecutionPolicy, SimulationConfig
 from app.storage import Database, encode
 
 
@@ -45,6 +51,10 @@ class Service:
             self.intents = AgentIntents(
                 settings.agent_url, token_file.read_text(encoding="utf-8").strip(), self.intents
             )
+        # The same on-device agent also structures expert transcripts into draft steps.
+        self.draft_ai = None
+        if isinstance(self.intents, AgentIntents):
+            self.draft_ai = BoardDraft(settings.agent_url, self.intents.token)
         self.stt = None
         # (actor, requestId) -> Event for transcriptions running now; a duplicate waits for it.
         self._stt_lock = threading.Lock()
@@ -145,6 +155,19 @@ class Service:
     def list(self, kind):
         with self.db.transaction() as db:
             return self.db.list(db, kind)
+
+    def approved_procedures(self, environment_id="kit-lab"):
+        """One latest approved version per procedure for new-work selection only."""
+        latest = {}
+        for p in self.list("procedure"):
+            if p.get("approval") != "approved" or p.get("environmentId") != environment_id:
+                continue
+            old = latest.get(p["procedureId"])
+            if old is None or tuple(map(int, p["version"].split("."))) > tuple(
+                map(int, old["version"].split("."))
+            ):
+                latest[p["procedureId"]] = p
+        return [latest[key] for key in sorted(latest)]
 
     @staticmethod
     def authorize_session(session, actor):
@@ -650,6 +673,15 @@ class Service:
             done.set()
 
     def _save_draft(self, actor, request, generated=None):
+        structure = None
+        if generated is None and request.generationMode != "rules" and self.draft_ai is not None:
+            try:
+                structure = self.draft_ai.structure(request.confirmedText)
+                if structure["execution"] is not None:
+                    structure["execution"] = ExecutionPolicy(**structure["execution"]).model_dump()
+            except (AgentDraftUnavailable, ValidationError):
+                structure = None  # keep the review-only template below
+
         def operation(db):
             if not request.confirmedText.strip() or not request.title.strip():
                 raise DomainError("INVALID_REQUEST", "제목·확인 텍스트를 입력하세요.", 400)
@@ -682,12 +714,23 @@ class Service:
                     "준비물·주의사항과 원문 인식 오류를 검토하세요.",
                 ],
                 "execution": None,
+                "stepExtraction": {"method": "review-template", "source": "backend"},
                 "dataOrigin": "simulation",
                 "generator": "transcript-rules-v1",
                 "generation": {"mode": "rules", "modelCalled": False},
                 "savedAt": self.clock.iso(),
                 "createdBy": actor,
             }
+            if structure is not None:
+                draft.update(
+                    steps=structure["steps"],
+                    execution=structure["execution"],
+                    pendingItems=[
+                        *structure["pendingItems"],
+                        "준비물·주의사항과 원문 인식 오류를 검토하세요.",
+                    ],
+                    stepExtraction={"method": structure["method"], "source": "onDeviceAgent"},
+                )
             if generated is not None:
                 draft.update(
                     steps=[{**step.model_dump(), "needsReview": True} for step in generated.steps],
@@ -1018,7 +1061,7 @@ class Service:
                     "equipmentLabel": "지급 키트",
                     "stepCount": p["stepCount"],
                 }
-                for p in procedures
+                for p in self.approved_procedures()
             ],
             "recentResults": [
                 {
