@@ -1560,6 +1560,73 @@
         }
       }
     },
+    "/api/v1/sessions/{identifier}/voice/audio": {
+      "post": {
+        "tags": [
+          "voice"
+        ],
+        "summary": "Voice Audio",
+        "description": "Researcher voice command from the phone mic: board STT, then the same proposal as\nvoice/interpret. The audio is not stored and nothing is executed.",
+        "operationId": "voice_audio_api_v1_sessions__identifier__voice_audio_post",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_voice_audio_api_v1_sessions__identifier__voice_audio_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/recordings": {
       "post": {
         "tags": [
@@ -1955,6 +2022,20 @@
           "file"
         ],
         "title": "Body_upload_api_v1_recordings_post"
+      },
+      "Body_voice_audio_api_v1_sessions__identifier__voice_audio_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_voice_audio_api_v1_sessions__identifier__voice_audio_post"
       },
       "ClarifyCommand": {
         "properties": {
