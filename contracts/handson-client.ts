@@ -16,8 +16,8 @@ export interface BackendSession {
   revision: number;
   phase: Phase;
   source: 'api';
-  dataOrigin: 'simulation';
-  executionMode: 'simulation';
+  dataOrigin: 'simulation' | 'hardware';
+  executionMode: 'simulation' | 'hardware';
   procedure: {
     procedureId: string;
     version: string;

@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_
 Id = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")]
 Text = Annotated[str, Field(min_length=1, max_length=10000)]
 CheckId = Literal["materials", "device", "powerOff", "wiring", "distance", "communication"]
+CURRENT_KIT_VERSION = "1.1.0"
 
 
 class Model(BaseModel):
@@ -14,7 +15,7 @@ class Model(BaseModel):
 class CreateSession(Model):
     requestId: Id
     procedureId: Id = "kit-distance"
-    procedureVersion: Id = "1.0.0"
+    procedureVersion: Id = CURRENT_KIT_VERSION
     workProfileId: Literal["kit-distance-v1"] = "kit-distance-v1"
     operatorId: Literal["operator-01"] = "operator-01"
 
@@ -125,7 +126,7 @@ class ExecutionPolicy(Model):
     distanceMaxCm: Annotated[float, Field(strict=True, ge=0, le=1000)]
     lightMinRaw: Annotated[StrictInt, Field(ge=0, le=4095)] = 1500
     settlingSeconds: Annotated[float, Field(strict=True, ge=0, le=30)] = 0.2
-    staleAfterMs: Annotated[StrictInt, Field(ge=100, le=60000)] = 5000
+    staleAfterMs: Annotated[StrictInt, Field(ge=100, le=60000)] = 30000
     checkValidityMs: Annotated[StrictInt, Field(ge=100, le=120000)] = 30000
 
     @model_validator(mode="after")

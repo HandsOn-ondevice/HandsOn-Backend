@@ -12,9 +12,9 @@ from app.adapters import (
     SimulatedIntents,
     uid,
 )
-from app.catalog import PROFILE, procedure
+from app.catalog import LEGACY_POLICY, POLICY, PROFILE, procedure
 from app.errors import DomainError
-from app.models import SimulationConfig
+from app.models import CURRENT_KIT_VERSION, SimulationConfig
 from app.storage import Database, encode
 
 
@@ -28,6 +28,9 @@ class Service:
             self.device = HardwareDevice()
         else:
             self.device = SimulatedDevice()
+        if self.device.origin != settings.mode:
+            raise ValueError("Device origin must match HANDSON_MODE")
+        self.last_report = None
         self.intents = SimulatedIntents()
         if settings.agent_url:
             token_file = Path(settings.agent_token_file) if settings.agent_token_file else None
@@ -40,8 +43,32 @@ class Service:
         self.tasks = set()
         self.job_error = None
         with self.db.transaction() as db:
-            if not self.db.get(db, "procedure", "kit-distance@1.0.0"):
-                self.db.put(db, "procedure", "kit-distance@1.0.0", procedure())
+            legacy_id = "kit-distance@1.0.0"
+            if not self.db.get(db, "procedure", legacy_id):
+                self.db.put(
+                    db,
+                    "procedure",
+                    legacy_id,
+                    procedure(
+                        version="1.0.0",
+                        policy=LEGACY_POLICY,
+                        profile_version="1.0.0",
+                    ),
+                )
+            current_id = f"kit-distance@{CURRENT_KIT_VERSION}"
+            if not self.db.get(db, "procedure", current_id):
+                current = deepcopy(self.db.get(db, "procedure", legacy_id))
+                current.update(
+                    version=CURRENT_KIT_VERSION,
+                    approvedVersion=CURRENT_KIT_VERSION,
+                    approvedAt=self.clock.iso(),
+                    approvalReason="개발용 측정 유효시간 30초 적용",
+                )
+                current["execution"].update(
+                    staleAfterMs=POLICY["staleAfterMs"],
+                    profileVersion=CURRENT_KIT_VERSION,
+                )
+                self.db.put(db, "procedure", current_id, current)
             if not self.db.get(db, "system", "simulation"):
                 self.db.put(
                     db,
@@ -123,7 +150,9 @@ class Service:
         config = self._get(db, "system", "simulation")
         config["sampleSequence"] += 1
         self.db.put(db, "system", "simulation", config)
-        return self.device.read(config, self.clock, config["sampleSequence"])
+        report = self.device.read(config, self.clock, config["sampleSequence"])
+        self.last_report = report
+        return report
 
     def _led(self, db, on):
         config = self._get(db, "system", "simulation")
@@ -138,12 +167,12 @@ class Service:
         return {
             "api": "alive",
             "schemaVersion": "1.0",
-            "executionMode": "simulation",
-            "dataOrigin": "simulation",
+            "executionMode": self.settings.mode,
+            "dataOrigin": self.device.origin,
             "bootId": self.clock.boot_id,
             "components": {
                 "storage": "ready",
-                "sensor": f"simulated:{config['scenario']}",
+                "sensor": self.sensor_status(config),
                 "led": config["led"],
                 "intent": "simulated:simulation-rules-v1",
                 "stt": "not_connected",
@@ -152,14 +181,35 @@ class Service:
                 "jobs": "error" if self.job_error else "ready",
             },
             "hardwareVerified": False,
+            "hardwareVerification": "manual-verification-not-tracked-by-api",
+            "lastSensorCheckAt": (self.last_report or {}).get("checkedAt"),
             "maumConnected": False,
         }
+
+    def sensor_status(self, config):
+        if self.device.origin == "simulation":
+            return f"simulated:{config['scenario']}"
+        if self.last_report is None:
+            return "hardware:not_checked"
+        sensors = {s["sensorId"]: s for s in self.last_report.get("sensors", [])}
+        ready = self.last_report.get("connection") == "connected" and all(
+            sensors.get(identifier, {}).get("status") == "passed"
+            for identifier in ("distance-01", "light-01")
+        )
+        return "hardware:ready" if ready else "hardware:error"
 
     def latest(self):
         with self.db.transaction() as db:
             return self._read(db)
 
     def configure(self, actor, request):
+        if self.settings.mode != "simulation":
+            raise DomainError(
+                "SIMULATION_DISABLED",
+                "하드웨어 모드에서는 모의 시나리오를 변경할 수 없습니다.",
+                409,
+            )
+
         def operation(db):
             config = self._get(db, "system", "simulation")
             config.update(request.config.model_dump())
@@ -200,8 +250,8 @@ class Service:
                 "sessionId": uid("session"),
                 "operatorId": actor,
                 "source": "api",
-                "dataOrigin": "simulation",
-                "executionMode": "simulation",
+                "dataOrigin": self.device.origin,
+                "executionMode": self.settings.mode,
                 "schemaVersion": "1.0",
                 "procedure": p,
                 "phase": "preparing",
@@ -234,6 +284,14 @@ class Service:
         def operation(db):
             s = self._get(db, "session", identifier)
             self.authorize_session(s, actor)
+            if s.get(
+                "executionMode", "simulation"
+            ) != self.settings.mode and request.command.type not in {"pause", "cancel"}:
+                raise DomainError(
+                    "EXECUTION_MODE_MISMATCH",
+                    "세션을 생성한 모드와 다릅니다. 원래 모드에서 이어가거나 취소 후 새로 생성하세요.",
+                    409,
+                )
             if self.job_error and request.command.type not in {"pause", "cancel"}:
                 raise DomainError(
                     "SERVICE_UNAVAILABLE", "백그라운드 작업 오류로 재시작·재점검이 필요합니다.", 503
@@ -584,7 +642,7 @@ class Service:
         if actor == "expert-01":
             return {
                 "displayName": "숙련자",
-                "dataOrigin": "simulation",
+                "dataOrigin": self.device.origin,
                 "procedures": [
                     {
                         "id": p["procedureId"],
@@ -602,7 +660,9 @@ class Service:
                         "procedureId": s["procedure"]["procedureId"],
                         "procedureTitle": s["procedure"]["title"],
                         "studentName": s["operatorId"],
-                        "deviceName": "Orange Pi (simulation)",
+                        "deviceName": f"Orange Pi ({s.get('executionMode', 'simulation')})",
+                        "dataOrigin": s.get("dataOrigin", "simulation"),
+                        "executionMode": s.get("executionMode", "simulation"),
                         "status": "reviewed" if s.get("reviews") else "pending",
                         "summary": f"유효 측정 {self.count(s)}회",
                         "submittedLabel": s["updatedAt"],
@@ -617,7 +677,7 @@ class Service:
         return {
             "researcherName": "작업자",
             "deviceStatus": "connected",
-            "dataOrigin": "simulation",
+            "dataOrigin": self.device.origin,
             "ongoingSession": {
                 "id": active["sessionId"],
                 "title": active["procedure"]["title"],
@@ -625,6 +685,8 @@ class Service:
                 "environmentId": "kit-lab",
                 "deviceId": "orange-pi-01",
                 "status": "held" if active["phase"] == "held" else "running",
+                "dataOrigin": active.get("dataOrigin", "simulation"),
+                "executionMode": active.get("executionMode", "simulation"),
                 "savedAtLabel": active["updatedAt"],
                 "conditionProgress": self.count(active),
                 "completedCycles": self.count(active),
