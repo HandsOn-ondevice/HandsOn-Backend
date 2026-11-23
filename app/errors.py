@@ -15,6 +15,7 @@ class DomainError(Exception):
                     "SENSOR_TIMEOUT",
                     "STT_UNAVAILABLE",
                     "STT_IN_PROGRESS",
+                    "TTS_UNAVAILABLE",
                 },
                 "requestId": request_id,
                 "details": self.details,

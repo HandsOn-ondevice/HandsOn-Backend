@@ -8,6 +8,7 @@ from app import engine
 from app.adapters import (
     AgentIntents,
     BoardStt,
+    BoardTts,
     Clock,
     HardwareDevice,
     SimulatedDevice,
@@ -52,6 +53,12 @@ class Service:
             if token_file is None or not token_file.is_file():
                 raise ValueError("HANDSON_STT_URL needs a readable HANDSON_STT_TOKEN_FILE")
             self.stt = BoardStt(settings.stt_url, token_file.read_text(encoding="utf-8").strip())
+        self.tts = None
+        if settings.tts_url:
+            token_file = Path(settings.tts_token_file) if settings.tts_token_file else None
+            if token_file is None or not token_file.is_file():
+                raise ValueError("HANDSON_TTS_URL needs a readable HANDSON_TTS_TOKEN_FILE")
+            self.tts = BoardTts(settings.tts_url, token_file.read_text(encoding="utf-8").strip())
         self.db = Database(settings.data_dir / "handson.db")
         self.tasks = set()
         self.job_error = None
@@ -193,7 +200,7 @@ class Service:
                     else "simulated:simulation-rules-v1"
                 ),
                 "stt": "onDeviceStt" if self.stt is not None else "not_connected",
-                "tts": "not_connected",
+                "tts": "onDeviceTts" if self.tts is not None else "not_connected",
                 "audio": "not_connected",
                 "jobs": "error" if self.job_error else "ready",
             },

@@ -570,3 +570,63 @@ def checked_stt_reply(result):
     if result.get("model") is not None and not isinstance(result["model"], str):
         raise SttUnavailable("STT model has the wrong type")
     return result
+
+
+class TtsUnavailable(Exception):
+    """The board TTS service could not answer; the same text may be requested again."""
+
+
+class TtsRejected(Exception):
+    """The board TTS service refused this text (empty, too long)."""
+
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+class BoardTts:
+    """Board text-to-speech on the same board (HandsOn-AI agent_service/stt_service.py).
+
+    Sends guidance text to 127.0.0.1 and returns WAV bytes made with the MAUM.AI course
+    Korean VITS model, so the app can play spoken guidance on the tablet.
+    """
+
+    name = "board-vits-ko"
+
+    def __init__(self, url, token, timeout=30.0):
+        if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
+            raise ValueError("HANDSON_TTS_URL must be a loopback http URL on this board")
+        if not token:
+            raise ValueError("HANDSON_TTS_TOKEN_FILE must contain the TTS token")
+        self.url = url.rstrip("/") + "/v1/tts/synthesize"
+        self.token = token
+        self.timeout = timeout
+
+    def synthesize(self, text):
+        request = urllib.request.Request(
+            self.url,
+            data=json.dumps({"text": text}, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.token},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                audio = response.read()
+                kind = response.headers.get("Content-Type", "")
+        except urllib.error.HTTPError as exc:
+            try:
+                error = json.load(exc).get("error") or {}
+            except (ValueError, AttributeError):
+                error = {}
+            if exc.code in {400, 413} and error.get("code"):
+                raise TtsRejected(exc.code, error["code"], error.get("message", "")) from exc
+            raise TtsUnavailable(error.get("code") or f"HTTP {exc.code}") from exc
+        except (OSError, ValueError) as exc:
+            raise TtsUnavailable(type(exc).__name__) from exc
+        if (
+            kind.split(";")[0].strip() != "audio/wav"
+            or audio[:4] != b"RIFF"
+            or audio[8:12] != b"WAVE"
+        ):
+            raise TtsUnavailable("TTS reply is not WAV audio")
+        return audio

@@ -177,6 +177,10 @@ class VoiceRequest(Model):
     text: Annotated[str, Field(min_length=1, max_length=200)]
 
 
+class SpeechRequest(Model):
+    text: Annotated[str, Field(min_length=1, max_length=300)]
+
+
 class SimulationTranscript(Model):
     requestId: Id
     recordingId: Id
