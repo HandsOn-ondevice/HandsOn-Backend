@@ -6,6 +6,7 @@ POLICY = ExecutionPolicy(
     conditions=[{"id": "placement-20cm", "label": "거리 배치 확인", "repetitions": 3}],
     distanceMinCm=15.0,
     distanceMaxCm=25.0,
+    lightMinRaw=1500,
     settlingSeconds=0.2,
 ).model_dump()
 

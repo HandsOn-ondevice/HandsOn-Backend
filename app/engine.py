@@ -80,6 +80,55 @@ def sensor_issue(report, policy, clock, requested_at=None):
         return {"code": "SENSOR_STALE", "message": "이전 프로세스의 측정값입니다."}
     if not policy["distanceMinCm"] <= value <= policy["distanceMaxCm"]:
         return {"code": "DISTANCE_OUT_OF_RANGE", "message": "시연용 거리 조건을 벗어났습니다."}
+    light_sensors = [
+        s for s in report.get("sensors", [])
+        if s.get("sensorId") == "light-01"
+    ]
+
+    if len(light_sensors) != 1:
+        return {
+            "code": "LIGHT_SENSOR_MISSING",
+            "message": "조도 센서 응답이 없습니다.",
+        }
+
+    light_sensor = light_sensors[0]
+
+    if light_sensor.get("status") != "passed":
+        return light_sensor.get("issue") or {
+            "code": "LIGHT_SENSOR_ERROR",
+            "message": "조도 센서 오류입니다.",
+        }
+
+    light_readings = [
+        r for r in light_sensor.get("readings", [])
+        if r.get("metricId") == "lightRaw"
+    ]
+
+    if len(light_readings) != 1:
+        return {
+            "code": "INVALID_LIGHT_READING",
+            "message": "조도 측정값이 누락되었습니다.",
+        }
+
+    light = light_readings[0]
+    light_value = light.get("value")
+
+    if (
+        type(light_value) not in (int, float)
+        or not isfinite(light_value)
+        or light.get("unit") != "adc"
+    ):
+        return {
+            "code": "INVALID_LIGHT_READING",
+            "message": "유효한 조도 측정값이 필요합니다.",
+        }
+
+    if light_value < policy["lightMinRaw"]:
+        return {
+            "code": "LIGHT_TOO_DARK",
+            "message": "주변 밝기가 기준보다 낮습니다.",
+        }
+
     return None
 
 

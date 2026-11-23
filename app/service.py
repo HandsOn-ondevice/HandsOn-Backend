@@ -3,7 +3,7 @@ import hashlib
 from copy import deepcopy
 
 from app import engine
-from app.adapters import Clock, SimulatedDevice, SimulatedIntents, uid
+from app.adapters import Clock, HardwareDevice, SimulatedDevice, SimulatedIntents, uid
 from app.catalog import PROFILE, procedure
 from app.errors import DomainError
 from app.models import SimulationConfig
@@ -14,9 +14,12 @@ class Service:
     def __init__(self, settings, clock=None, device=None):
         self.settings = settings
         self.clock = clock or Clock()
-        self.device = device or SimulatedDevice()
-        if self.device.origin != "simulation":
-            raise ValueError("This release only supports explicit simulation adapters")
+        if device is not None:
+            self.device = device
+        elif settings.mode == "hardware":
+            self.device = HardwareDevice()
+        else:
+            self.device = SimulatedDevice()
         self.intents = SimulatedIntents()
         self.db = Database(settings.data_dir / "handson.db")
         self.tasks = set()
