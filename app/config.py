@@ -3,6 +3,15 @@ from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:8081",
+    "http://localhost:19006",
+    "http://localhost:8094",
+    "http://127.0.0.1:8094",
+    "http://localhost:9325",
+    "http://127.0.0.1:9325",
+)
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -10,10 +19,7 @@ class Settings:
     mode: str = "simulation"
     operator_token: str = "demo-operator-token"
     expert_token: str = "demo-expert-token"
-    cors_origins: tuple[str, ...] = (
-        "http://localhost:8081",
-        "http://localhost:19006",
-    )
+    cors_origins: tuple[str, ...] = DEFAULT_CORS_ORIGINS
     job_delay: float = 0.05
     heartbeat_timeout: float = 60
     max_upload_bytes: int = 25 * 1024 * 1024
@@ -61,7 +67,7 @@ class Settings:
                 x.strip()
                 for x in os.getenv(
                     "HANDSON_CORS_ORIGINS",
-                    "http://localhost:8081,http://localhost:19006",
+                    ",".join(DEFAULT_CORS_ORIGINS),
                 ).split(",")
                 if x.strip()
             ),

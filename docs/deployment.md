@@ -109,3 +109,16 @@ HANDSON_STT_TOKEN_FILE=/home/orangepi/handson/HandsOn_OrangePi_Starter_20261113/
 `scripts/backup.py <새 백업 경로> --source <실제 DB 경로>`는 SQLite 온라인 백업 API를 사용하며 기존 백업에 덮어쓰지 않습니다. 수동 복원은 서버 종료 후 현재 DB·WAL을 일관되게 보존한 다음 수행합니다.
 
 현재 운영 보드는 팀원이 등록한 사용자 서비스 `handson-backend.service`를 사용합니다. 설정은 `~/handson/HandsOn-Backend-git/.env`입니다. 팀원에게 자동 실행·실제 STT 동작 확인을 인계받았으며 이 변경에서 서비스 등록이나 재부팅 검증을 다시 수행하지 않았습니다. `deploy/handson.service`는 별도 설치용 템플릿이므로 운영 보드에 중복 설치하지 않습니다. 그룹 변경 후에는 기존 사용자 서비스를 재시작해야 합니다.
+
+## 프론트 개발 포트 8094·9325 CORS
+
+코드 기본값과 .env.example은 localhost 및 127.0.0.1의 HTTP 8094·9325 origin을 허용합니다. 기존 .env에 HANDSON_CORS_ORIGINS가 있으면 그 값이 우선하므로 운영 보드는 다음 스크립트로 기존 주소를 보존하며 추가합니다. 백업은 .env.cors-backup-* (0600)이며 다른 설정을 출력하지 않습니다.
+
+```sh
+cd /home/orangepi/handson/HandsOn-Backend-git
+.venv/bin/python scripts/add_frontend_cors.py --env-file .env
+# 진행 중인 실험이 없을 때
+systemctl --user restart handson-backend.service
+```
+
+Python 3.11 이상인 백엔드 가상환경으로 실행합니다. 코드 반영 전에도 스크립트만 전달해 같은 방식으로 .env를 갱신할 수 있습니다. 백엔드 수신 포트는 8080 그대로이며 8094·9325 서버를 보드에서 추가로 띄우지 않습니다. 프론트가 localhost가 아닌 LAN IP/다른 호스트명으로 열리면 해당 정확한 origin도 HANDSON_CORS_ORIGINS에 추가해야 합니다. Bearer 인증은 계속 필요합니다.
