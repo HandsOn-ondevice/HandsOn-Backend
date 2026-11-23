@@ -1519,6 +1519,7 @@
           "voice"
         ],
         "summary": "Speech",
+        "description": "Spoken guidance from the board TTS. The app plays the WAV; nothing is stored.",
         "operationId": "speech_api_v1_speech_post",
         "parameters": [
           {
@@ -1538,13 +1539,31 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SpeechRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Spoken guidance (WAV)",
             "content": {
               "application/json": {
                 "schema": {}
-              }
+              },
+              "audio/wav": {}
             }
           },
           "422": {
@@ -3751,6 +3770,22 @@
           "text"
         ],
         "title": "SimulationTranscript"
+      },
+      "SpeechRequest": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "SpeechRequest"
       },
       "Submission": {
         "properties": {

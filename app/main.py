@@ -18,7 +18,7 @@ from starlette.exceptions import HTTPException
 from starlette.websockets import WebSocketDisconnect
 
 from app import cleanup
-from app.adapters import SttRejected, SttUnavailable, uid
+from app.adapters import SttRejected, SttUnavailable, TtsRejected, TtsUnavailable, uid
 from app.catalog import PROFILE
 from app.config import Settings
 from app.errors import DomainError
@@ -33,6 +33,7 @@ from app.models import (
     Id,
     ReviewRequest,
     SimulationTranscript,
+    SpeechRequest,
     TranscriptionRequest,
     VoiceRequest,
 )
@@ -444,11 +445,30 @@ def create_app(settings=None, clock=None, device=None):
         )
         return interpreted
 
-    @app.post("/api/v1/speech", tags=["voice"])
-    def speech(_=Depends(actor)):
-        raise DomainError(
-            "TTS_NOT_CONNECTED", "마음AI TTS·스피커 미연결입니다. 앱 자막을 사용하세요.", 503
-        )
+    @app.post(
+        "/api/v1/speech",
+        tags=["voice"],
+        responses={200: {"content": {"audio/wav": {}}, "description": "Spoken guidance (WAV)"}},
+    )
+    def speech(body: SpeechRequest | None = None, _=Depends(actor), svc=Depends(service)):
+        """Spoken guidance from the board TTS. The app plays the WAV; nothing is stored."""
+        if svc.tts is None:
+            raise DomainError(
+                "TTS_NOT_CONNECTED", "마음AI TTS·스피커 미연결입니다. 앱 자막을 사용하세요.", 503
+            )
+        if body is None:
+            raise DomainError("INVALID_REQUEST", '{"text": "..."} 본문이 필요합니다.', 400)
+        try:
+            audio = svc.tts.synthesize(body.text)
+        except TtsRejected as exc:
+            raise DomainError(
+                exc.code, exc.message or "읽을 수 없는 문장입니다.", exc.status
+            ) from exc
+        except TtsUnavailable as exc:
+            raise DomainError(
+                "TTS_UNAVAILABLE", "보드 음성 합성을 사용할 수 없습니다. 앱 자막을 사용하세요.", 503
+            ) from exc
+        return Response(audio, media_type="audio/wav")
 
     async def read_audio(file, limit=None):
         """Read an uploaded WAV/M4A/WebM file and check its size, MIME type and signature."""

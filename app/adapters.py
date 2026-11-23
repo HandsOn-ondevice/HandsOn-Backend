@@ -1,8 +1,10 @@
+import io
 import json
 import subprocess
 import time
 import urllib.error
 import urllib.request
+import wave
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
@@ -499,6 +501,25 @@ class AgentIntents:
         return result
 
 
+def service_error(exc):
+    """Return (code, message) from a board service error body, or (None, "") if malformed.
+
+    The body must be {"error": {"code": str, "message": str}}; anything else (a string error,
+    a list, invalid JSON) is treated as unknown so callers map it to 503 instead of failing.
+    """
+    try:
+        body = json.load(exc)
+    except (ValueError, UnicodeDecodeError, OSError):
+        return None, ""
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return None, ""
+    code, message = error.get("code"), error.get("message")
+    if not isinstance(code, str) or not code.strip():
+        return None, ""
+    return code, message if isinstance(message, str) else ""
+
+
 class SttUnavailable(Exception):
     """The board STT service could not answer; the same request may be retried."""
 
@@ -540,13 +561,10 @@ class BoardStt:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 result = json.load(response)
         except urllib.error.HTTPError as exc:
-            try:
-                error = json.load(exc).get("error") or {}
-            except (ValueError, AttributeError):
-                error = {}
-            if exc.code in {400, 413, 415, 422} and error.get("code"):
-                raise SttRejected(exc.code, error["code"], error.get("message", "")) from exc
-            raise SttUnavailable(error.get("code") or f"HTTP {exc.code}") from exc
+            code, message = service_error(exc)
+            if exc.code in {400, 413, 415, 422} and code:
+                raise SttRejected(exc.code, code, message) from exc
+            raise SttUnavailable(code or f"HTTP {exc.code}") from exc
         except (OSError, ValueError) as exc:
             raise SttUnavailable(type(exc).__name__) from exc
         return checked_stt_reply(result)
@@ -570,3 +588,78 @@ def checked_stt_reply(result):
     if result.get("model") is not None and not isinstance(result["model"], str):
         raise SttUnavailable("STT model has the wrong type")
     return result
+
+
+class TtsUnavailable(Exception):
+    """The board TTS service could not answer; the same text may be requested again."""
+
+
+class TtsRejected(Exception):
+    """The board TTS service refused this text (empty, too long)."""
+
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+class BoardTts:
+    """Board text-to-speech on the same board (HandsOn-AI agent_service/stt_service.py).
+
+    Sends guidance text to 127.0.0.1 and returns WAV bytes made with the MAUM.AI course
+    Korean VITS model, so the app can play spoken guidance on the tablet.
+    """
+
+    name = "board-vits-ko"
+
+    def __init__(self, url, token, timeout=30.0):
+        if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
+            raise ValueError("HANDSON_TTS_URL must be a loopback http URL on this board")
+        if not token:
+            raise ValueError("HANDSON_TTS_TOKEN_FILE must contain the TTS token")
+        self.url = url.rstrip("/") + "/v1/tts/synthesize"
+        self.token = token
+        self.timeout = timeout
+
+    def synthesize(self, text):
+        request = urllib.request.Request(
+            self.url,
+            data=json.dumps({"text": text}, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.token},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                audio = response.read()
+                kind = response.headers.get("Content-Type", "")
+        except urllib.error.HTTPError as exc:
+            code, message = service_error(exc)
+            if exc.code in {400, 413} and code:
+                raise TtsRejected(exc.code, code, message) from exc
+            raise TtsUnavailable(code or f"HTTP {exc.code}") from exc
+        except (OSError, ValueError) as exc:
+            raise TtsUnavailable(type(exc).__name__) from exc
+        if kind.split(";")[0].strip() != "audio/wav" or not playable_wav(audio):
+            raise TtsUnavailable("TTS reply is not playable WAV audio")
+        return audio
+
+
+def playable_wav(audio):
+    """True only for a complete PCM WAV with audio frames, not just a RIFF/WAVE header."""
+    try:
+        with wave.open(io.BytesIO(audio)) as w:
+            channels, width, rate, frames = (
+                w.getnchannels(),
+                w.getsampwidth(),
+                w.getframerate(),
+                w.getnframes(),
+            )
+            data = w.readframes(frames)
+    except (wave.Error, EOFError, ValueError):
+        return False
+    return (
+        channels in {1, 2}
+        and width == 2
+        and 8000 <= rate <= 48000
+        and frames > 0
+        and len(data) == frames * channels * width
+    )

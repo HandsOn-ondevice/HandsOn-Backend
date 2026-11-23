@@ -27,6 +27,8 @@ class Settings:
     agent_token_file: str = ""
     stt_url: str = ""
     stt_token_file: str = ""
+    tts_url: str = ""
+    tts_token_file: str = ""
 
     def __post_init__(self):
         if self.mode not in {"simulation", "hardware"}:
@@ -87,4 +89,6 @@ class Settings:
             agent_token_file=os.getenv("HANDSON_AGENT_TOKEN_FILE", ""),
             stt_url=os.getenv("HANDSON_STT_URL", ""),
             stt_token_file=os.getenv("HANDSON_STT_TOKEN_FILE", ""),
+            tts_url=os.getenv("HANDSON_TTS_URL", ""),
+            tts_token_file=os.getenv("HANDSON_TTS_TOKEN_FILE", ""),
         )

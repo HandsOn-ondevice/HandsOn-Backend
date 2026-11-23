@@ -15,6 +15,7 @@ class DomainError(Exception):
                     "SENSOR_TIMEOUT",
                     "STT_UNAVAILABLE",
                     "STT_IN_PROGRESS",
+                    "TTS_UNAVAILABLE",
                     "CLEANUP_OUTPUT_FAILED",
                     "CLEANUP_OUTPUT_REQUIRED",
                     "CLEANUP_OUTPUT_EXPIRED",

@@ -214,3 +214,15 @@ def test_different_requests_at_the_same_time_each_run_stt(stt_client):
         thread.join(timeout=10)
     assert {r.status_code for r in results} == {201}
     assert len(Stt.received) == 2
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [{"error": "unavailable"}, {"error": ["NO_SPEECH"]}, {"error": {"code": 422}}, ["x"]],
+)
+def test_malformed_stt_error_body_is_503_not_500(stt_client, reply):
+    recording = upload(stt_client)
+    Stt.status, Stt.reply = 422, reply
+    response = transcribe(stt_client, recording, "stt-bad-error")
+    assert response.status_code == 503, response.text
+    assert response.json()["error"]["code"] == "STT_UNAVAILABLE"
