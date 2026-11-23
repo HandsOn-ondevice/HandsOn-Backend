@@ -81,14 +81,16 @@ LED 검증은 새 세션에서 준비 확인→점검→시작(점등)→일시�
 
 `scripts/demo.py`는 simulation 전용입니다. hardware에서는 `/simulation` 설정 변경을 409로 차단합니다.
 
-## 보드 AI 음성 해석 (선택)
+## 보드 AI 음성 해석·녹음 전사 (선택)
 
-`voice/interpret`에 같은 보드의 명령 해석 에이전트(HandsOn-AI `handson-agent.service`, `127.0.0.1:8767`)를 쓰려면 실행 명령에 두 환경변수를 더합니다. 에이전트가 꺼져 있거나 응답이 잘못되면 fixture 규칙으로 응답합니다.
+`voice/interpret`에 같은 보드의 명령 해석 에이전트(HandsOn-AI `handson-agent.service`, `127.0.0.1:8767`)를 쓰려면 `HANDSON_AGENT_URL`·`HANDSON_AGENT_TOKEN_FILE`을 더합니다. 에이전트가 꺼져 있거나 응답이 잘못되면 fixture 규칙으로 응답합니다. `/transcriptions`에 보드 STT(HandsOn-AI `handson-stt.service`, `127.0.0.1:8768`)를 쓰려면 `HANDSON_STT_URL`·`HANDSON_STT_TOKEN_FILE`을 더합니다. STT가 꺼져 있으면 `503 STT_UNAVAILABLE`로 재시도를 안내합니다. 앱 녹음(M4A)을 받으려면 보드에 PyAV(`python3 -m pip install --user av`) 또는 ffmpeg가 필요합니다.
 
 ```sh
 HANDSON_MODE=hardware \
 HANDSON_AGENT_URL=http://127.0.0.1:8767 \
 HANDSON_AGENT_TOKEN_FILE=/home/orangepi/handson/HandsOn_OrangePi_Starter_20261113/hands_on_agent_service/runtime/app_token.txt \
+HANDSON_STT_URL=http://127.0.0.1:8768 \
+HANDSON_STT_TOKEN_FILE=/home/orangepi/handson/HandsOn_OrangePi_Starter_20261113/hands_on_agent_service/runtime/app_token.txt \
 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1
 ```
 
