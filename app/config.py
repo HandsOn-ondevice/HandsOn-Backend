@@ -17,6 +17,8 @@ class Settings:
     job_delay: float = 0.05
     heartbeat_timeout: float = 60
     max_upload_bytes: int = 25 * 1024 * 1024
+    agent_url: str = ""
+    agent_token_file: str = ""
 
     def __post_init__(self):
         if self.mode not in {"simulation", "hardware"}:
@@ -73,4 +75,6 @@ class Settings:
                     "60",
                 )
             ),
+            agent_url=os.getenv("HANDSON_AGENT_URL", ""),
+            agent_token_file=os.getenv("HANDSON_AGENT_TOKEN_FILE", ""),
         )

@@ -118,7 +118,7 @@ Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으
 
 ## 음성·초안 경계
 
-`voice/interpret`에는 `{"text":"완료했어"}`처럼 이미 확보한 텍스트를 보냅니다. 제한된 문장 매칭 fixture이며 STT·LLM이 아닙니다. 반환된 `command`가 있더라도 아직 실행되지 않았습니다. 사람 확인 후 `expectedRevision`·새 request ID와 함께 동일 commands API로 보냅니다. 센서 검증을 우회하지 않습니다. 부정·모호한 문장에는 clarification을 반환합니다.
+`voice/interpret`에는 `{"text":"완료했어"}`처럼 이미 확보한 텍스트를 보냅니다. 기본값은 제한된 문장 매칭 fixture이며 STT·LLM이 아닙니다. `HANDSON_AGENT_URL`을 주면 같은 보드의 온디바이스 명령 해석 에이전트(HandsOn-AI `agent_service`, 기본 `http://127.0.0.1:8767`)에 발화와 현재 세션 스냅샷을 보내 해석합니다. 이때 응답은 `dataOrigin: onDeviceAgent`, `agent.kind`·`agent.source`, 에이전트 안내문 `speechText`를 함께 담습니다. 에이전트가 꺼져 있거나 실패하면 fixture 규칙으로 돌아가고 `agentFallback`에 사유를 남깁니다. 에이전트도 실행하지 않는 제안만 돌려주며, `command`는 지금처럼 서버가 현재 커서·최신 측정으로 만듭니다. 에이전트 주소는 루프백(127.0.0.1, localhost)만 허용합니다. 반환된 `command`가 있더라도 아직 실행되지 않았습니다. 사람 확인 후 `expectedRevision`·새 request ID와 함께 동일 commands API로 보냅니다. 센서 검증을 우회하지 않습니다. 부정·모호한 문장에는 clarification을 반환합니다.
 
 녹음은 `/recordings`로 multipart `file`을 올립니다. 파일 ID·sha256을 저장하고 원본은 인증된 `/recordings/{id}/audio`로 받습니다. STT는 미연결입니다. 개발 시험을 하려면 숙련자 권한으로 `/simulation/transcripts`에 `{requestId, recordingId, text}`를 등록하고, `/transcriptions`에 `{requestId, recordingId}`를 요청합니다. 결과는 fixture 텍스트이며 실제 인식으로 표시하지 않습니다.
 

@@ -28,6 +28,7 @@
 - 환경 파일: `/etc/handson/handson.env` (해당 서비스 계정만 읽도록 관리)
 - 데이터: 환경 파일에 `HANDSON_DATA_DIR=/var/lib/handson` 지정
 - 필수 설정: 서로 다른 역할 토큰, `HANDSON_MODE=simulation`, 허용 웹 origin
+- 선택 설정: 음성 해석에 보드 AI를 쓰려면 `HANDSON_AGENT_URL=http://127.0.0.1:8767`, `HANDSON_AGENT_TOKEN_FILE=<에이전트 토큰 파일>`. 에이전트 서비스(`handson-agent.service`)가 먼저 떠 있어야 하며, 꺼져 있으면 fixture 규칙으로 응답합니다.
 - 설치 후 확인: `systemctl status handson`, `journalctl -u handson`, 실제 주소 health
 
 서비스는 API 8080을 LAN에서 받도록 되어 있습니다. 데이터 디렉터리에 서비스 계정의 쓰기 권한이 필요합니다. 맥북·그램의 SSH를 끊어도 계속 실행되는지, 재부팅 시 미종료 세션이 held로 나오는지 실보드에서 확인해야 합니다. 개발용 `--reload`는 이 서비스에 사용하지 않습니다.

@@ -6,6 +6,7 @@ import json
 import secrets
 import sqlite3
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, File, Header, Query, UploadFile, WebSocket
@@ -388,7 +389,7 @@ def create_app(settings=None, clock=None, device=None):
         identifier: str, body: VoiceRequest, identity=Depends(operator), svc=Depends(service)
     ):
         s = svc.session(identifier, identity)
-        interpreted = svc.intents.interpret(body.text)
+        interpreted = svc.intents.interpret(body.text, session=deepcopy(s))
         cursor = (s.get("execution") or {}).get("cursor")
         interpreted.update(
             sessionId=identifier,
@@ -412,7 +413,9 @@ def create_app(settings=None, clock=None, device=None):
                     "cursorId": cursor["cursorId"],
                     "sampleAttemptId": attempt["attemptId"],
                 }
-        interpreted["speechText"] = "현재 절차를 확인하고 작업 완료를 명시적으로 요청하세요."
+        interpreted.setdefault(
+            "speechText", "현재 절차를 확인하고 작업 완료를 명시적으로 요청하세요."
+        )
         return interpreted
 
     @app.post("/api/v1/speech", tags=["voice"])
