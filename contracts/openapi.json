@@ -2202,7 +2202,10 @@
           },
           "dataOrigin": {
             "type": "string",
-            "const": "simulation",
+            "enum": [
+              "simulation",
+              "hardware"
+            ],
             "title": "Dataorigin"
           },
           "connection": {
@@ -2466,7 +2469,10 @@
           },
           "dataOrigin": {
             "type": "string",
-            "const": "simulation",
+            "enum": [
+              "simulation",
+              "hardware"
+            ],
             "title": "Dataorigin"
           }
         },
@@ -2681,7 +2687,10 @@
           },
           "dataOrigin": {
             "type": "string",
-            "const": "simulation",
+            "enum": [
+              "simulation",
+              "hardware"
+            ],
             "title": "Dataorigin"
           }
         },
@@ -2733,7 +2742,10 @@
           },
           "dataOrigin": {
             "type": "string",
-            "const": "simulation",
+            "enum": [
+              "simulation",
+              "hardware"
+            ],
             "title": "Dataorigin"
           },
           "sampleSequence": {
@@ -2927,12 +2939,18 @@
           },
           "dataOrigin": {
             "type": "string",
-            "const": "simulation",
+            "enum": [
+              "simulation",
+              "hardware"
+            ],
             "title": "Dataorigin"
           },
           "executionMode": {
             "type": "string",
-            "const": "simulation",
+            "enum": [
+              "simulation",
+              "hardware"
+            ],
             "title": "Executionmode"
           },
           "schemaVersion": {
