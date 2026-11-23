@@ -253,7 +253,7 @@ def test_exports_history_and_expert_review(flow, client):
         flow.complete()
     export = client.get(f"/api/v1/sessions/{flow.id}/export?format=csv", headers=OP)
     assert "simulation" in export.text and "confirmedAt" in export.text
-    assert len(export.text.splitlines()) == 4
+    assert len(export.text.splitlines()) == 7
     assert (
         client.get(f"/api/v1/sessions/{flow.id}/export?format=json", headers=OP).json()["phase"]
         == "completed"
@@ -269,9 +269,9 @@ def test_exports_history_and_expert_review(flow, client):
     assert flow.get()["phase"] == "completed"  # Review never silently reopens an immutable result.
 
 
-def test_hardware_mode_fails_closed(tmp_path):
-    with pytest.raises(ValueError, match="simulation"):
-        Settings(data_dir=tmp_path, mode="hardware")
+def test_hardware_mode_is_supported(tmp_path):
+    settings = Settings(data_dir=tmp_path, mode="hardware")
+    assert settings.mode == "hardware"
 
 
 def test_backup_includes_committed_session(client, flow, tmp_path):

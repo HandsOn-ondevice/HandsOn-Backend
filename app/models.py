@@ -123,6 +123,7 @@ class ExecutionPolicy(Model):
     conditions: Annotated[list[Condition], Field(min_length=1, max_length=10)]
     distanceMinCm: Annotated[float, Field(strict=True, ge=0, le=1000)]
     distanceMaxCm: Annotated[float, Field(strict=True, ge=0, le=1000)]
+    lightMinRaw: Annotated[StrictInt, Field(ge=0, le=4095)] = 1500
     settlingSeconds: Annotated[float, Field(strict=True, ge=0, le=30)] = 0.2
     staleAfterMs: Annotated[StrictInt, Field(ge=100, le=60000)] = 5000
     checkValidityMs: Annotated[StrictInt, Field(ge=100, le=120000)] = 30000
