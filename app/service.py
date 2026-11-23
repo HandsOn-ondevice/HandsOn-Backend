@@ -4,7 +4,7 @@ import threading
 from copy import deepcopy
 from pathlib import Path
 
-from app import cleanup, engine, resumption
+from app import cleanup, draft_rules, engine, resumption
 from app.adapters import (
     AgentIntents,
     BoardStt,
@@ -583,6 +583,17 @@ class Service:
             if request.recordingId:
                 self._get(db, "recording", request.recordingId)
             identifier = uid("procedure")
+            # On-device rules split the expert's explanation into steps and criteria;
+            # everything stays marked for review until the expert confirms it.
+            built = draft_rules.build_draft(request.confirmedText)
+            steps = built["steps"] or [
+                {
+                    "id": "review-transcript",
+                    "title": "작업 설명 검토",
+                    "description": request.confirmedText,
+                    "needsReview": True,
+                }
+            ]
             draft = {
                 "id": identifier,
                 "procedureId": identifier,
@@ -594,20 +605,13 @@ class Service:
                 "version": "draft",
                 "status": "draft",
                 "revision": 0,
-                "steps": [
-                    {
-                        "id": "review-transcript",
-                        "title": "작업 설명 검토",
-                        "description": request.confirmedText,
-                        "needsReview": True,
-                    }
-                ],
-                "materials": [],
-                "precautions": [],
-                "pendingItems": ["단계를 검토하세요.", "거리·반복·안정화 기준을 지정하세요."],
-                "execution": None,
-                "dataOrigin": "simulation",
-                "generator": "simulation-template-v1",
+                "steps": steps,
+                "materials": built["materials"],
+                "precautions": built["precautions"],
+                "pendingItems": built["pendingItems"],
+                "execution": built["execution"],
+                "dataOrigin": "onDeviceRules",
+                "generator": draft_rules.GENERATOR,
                 "savedAt": self.clock.iso(),
                 "createdBy": actor,
             }
