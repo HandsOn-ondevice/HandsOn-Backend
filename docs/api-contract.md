@@ -159,3 +159,7 @@ Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으
 ## 초안 준비물·주의사항 보존
 
 POST /procedures/drafts는 선택적인 materials/precautions 배열을 받고, 생략 시 원문에 명시된 목록을 규칙으로 추출합니다. PATCH /procedures/{id}/draft는 두 배열을 포함한 부분 수정을 지원하며 생략한 항목을 보존합니다. 승인 시 materials→materials/equipment 및 precautions를 같은 값으로 복사합니다. 실제 AI 호출로 표시하지 않으며 기존 기록을 자동 변경하지 않습니다. 요청 예시와 TEST4 보완 절차는 [draft-content.md](draft-content.md)를 참고하세요.
+
+## 新 실험 절차 선택과 기존 세션 버전
+
+연구생 홈 approvedProcedures와 GET /procedures는 공통 최신 승인 버전 선택 함수를 사용하며 절차 ID별 한 건만 반환합니다. kit-distance는 1.1.0을 선택합니다. 기존 세션의 procedure 스냅샷과 ongoingSession.procedureVersion은 바꾸지 않으므로 1.0.0 세션 이어하기와 명시적 과거 버전 조회는 유지됩니다.

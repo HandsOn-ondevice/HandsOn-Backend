@@ -179,14 +179,7 @@ def create_app(settings=None, clock=None, device=None):
     @app.get("/api/v1/procedures", tags=["procedures"], response_model=list[Procedure])
     def procedures(environmentId: str = "kit-lab", _=Depends(actor), svc=Depends(service)):
         environment(environmentId)
-        values = svc.list("procedure")
-        latest = {}
-        for p in values:
-            if p["procedureId"] not in latest or tuple(map(int, p["version"].split("."))) > tuple(
-                map(int, latest[p["procedureId"]]["version"].split("."))
-            ):
-                latest[p["procedureId"]] = p
-        return list(latest.values())
+        return svc.approved_procedures(environmentId)
 
     @app.get("/api/v1/procedures/drafts", tags=["procedures"])
     def drafts(_=Depends(expert), svc=Depends(service)):

@@ -135,6 +135,19 @@ class Service:
         with self.db.transaction() as db:
             return self.db.list(db, kind)
 
+    def approved_procedures(self, environment_id="kit-lab"):
+        """One latest approved version per procedure for new-work selection only."""
+        latest = {}
+        for p in self.list("procedure"):
+            if p.get("approval") != "approved" or p.get("environmentId") != environment_id:
+                continue
+            old = latest.get(p["procedureId"])
+            if old is None or tuple(map(int, p["version"].split("."))) > tuple(
+                map(int, old["version"].split("."))
+            ):
+                latest[p["procedureId"]] = p
+        return [latest[key] for key in sorted(latest)]
+
     @staticmethod
     def authorize_session(session, actor):
         if actor != "expert-01" and session["operatorId"] != actor:
@@ -921,7 +934,7 @@ class Service:
                     "equipmentLabel": "지급 키트",
                     "stepCount": p["stepCount"],
                 }
-                for p in procedures
+                for p in self.approved_procedures()
             ],
             "recentResults": [
                 {
