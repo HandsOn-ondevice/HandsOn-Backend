@@ -53,7 +53,14 @@ def content(request):
 def payload(request):
     """Do not change fingerprints of requests saved before these optional fields existed."""
     data = request.model_dump()
-    for field in ("materials", "precautions", "steps", "pendingItems", "execution"):
+    for field in (
+        "materials",
+        "precautions",
+        "steps",
+        "pendingItems",
+        "execution",
+        "generationMode",
+    ):
         if field not in request.model_fields_set:
             data.pop(field, None)
     return data

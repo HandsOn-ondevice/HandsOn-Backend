@@ -16,6 +16,8 @@ class DomainError(Exception):
                     "STT_UNAVAILABLE",
                     "STT_IN_PROGRESS",
                     "TTS_UNAVAILABLE",
+                    "DRAFT_UNAVAILABLE",
+                    "DRAFT_IN_PROGRESS",
                     "CLEANUP_OUTPUT_FAILED",
                     "CLEANUP_OUTPUT_REQUIRED",
                     "CLEANUP_OUTPUT_EXPIRED",

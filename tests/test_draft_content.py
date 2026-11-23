@@ -180,13 +180,13 @@ def test_legacy_creation_and_patch_replay_keep_original_fingerprints(client):
         "expert-01",
         "old-create",
         "draft.create",
-        old_create.model_dump(exclude={"materials", "precautions"}),
+        old_create.model_dump(exclude={"materials", "precautions", "generationMode"}),
         lambda db: (201, draft),
     )
     replay = client.post(
         "/api/v1/procedures/drafts",
         headers=EX,
-        json=old_create.model_dump(exclude={"materials", "precautions"}),
+        json=old_create.model_dump(exclude={"materials", "precautions", "generationMode"}),
     )
     assert replay.status_code == 201 and replay.headers["X-Idempotent-Replay"] == "true"
     old_patch = DraftPatch(
