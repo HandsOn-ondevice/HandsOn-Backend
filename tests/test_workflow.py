@@ -78,7 +78,7 @@ def test_bad_sensor_values_cannot_advance(flow, scenario, code):
 def test_stale_confirmation_persists_hold(flow, clock):
     flow.start()
     flow.sample()
-    clock.offset += 6
+    clock.offset += 31
     response = flow.complete(expected=423)
     assert response.json()["error"]["code"] == "SENSOR_STALE"
     assert flow.get()["phase"] == "held"

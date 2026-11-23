@@ -4,9 +4,9 @@ from copy import deepcopy
 
 from app import engine
 from app.adapters import Clock, HardwareDevice, SimulatedDevice, SimulatedIntents, uid
-from app.catalog import PROFILE, procedure
+from app.catalog import LEGACY_POLICY, POLICY, PROFILE, procedure
 from app.errors import DomainError
-from app.models import SimulationConfig
+from app.models import CURRENT_KIT_VERSION, SimulationConfig
 from app.storage import Database, encode
 
 
@@ -28,8 +28,32 @@ class Service:
         self.tasks = set()
         self.job_error = None
         with self.db.transaction() as db:
-            if not self.db.get(db, "procedure", "kit-distance@1.0.0"):
-                self.db.put(db, "procedure", "kit-distance@1.0.0", procedure())
+            legacy_id = "kit-distance@1.0.0"
+            if not self.db.get(db, "procedure", legacy_id):
+                self.db.put(
+                    db,
+                    "procedure",
+                    legacy_id,
+                    procedure(
+                        version="1.0.0",
+                        policy=LEGACY_POLICY,
+                        profile_version="1.0.0",
+                    ),
+                )
+            current_id = f"kit-distance@{CURRENT_KIT_VERSION}"
+            if not self.db.get(db, "procedure", current_id):
+                current = deepcopy(self.db.get(db, "procedure", legacy_id))
+                current.update(
+                    version=CURRENT_KIT_VERSION,
+                    approvedVersion=CURRENT_KIT_VERSION,
+                    approvedAt=self.clock.iso(),
+                    approvalReason="개발용 측정 유효시간 30초 적용",
+                )
+                current["execution"].update(
+                    staleAfterMs=POLICY["staleAfterMs"],
+                    profileVersion=CURRENT_KIT_VERSION,
+                )
+                self.db.put(db, "procedure", current_id, current)
             if not self.db.get(db, "system", "simulation"):
                 self.db.put(
                     db,

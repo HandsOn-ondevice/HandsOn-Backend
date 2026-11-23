@@ -14,7 +14,7 @@
 |---|---|
 | 모드·최근 점검 | `GET /system/health` |
 | 거리·조도 | `GET /sensors/latest`, distance cm / lightRaw adc / voltage V |
-| 세션 생성 | `POST /sessions`, kit-distance@1.0.0, 프로필 kit-distance-v1 |
+| 세션 생성 | `POST /sessions`, kit-distance@1.1.0, 프로필 kit-distance-v1 |
 | 작업 제어 | `POST /sessions/{id}/commands`, 새 requestId와 최신 revision |
 | 상태 동기화 | GET polling 또는 `/ws/v1/sessions/{id}` |
 | 연결 유지 | 활성 세션에 15초마다 heartbeat. GET만으로 갱신되지 않음 |
@@ -62,3 +62,5 @@ curl -i -X OPTIONS http://192.168.1.2:8080/api/v1/work-profiles \
 ```
 
 새 코드 적용 후 200과 Access-Control-Allow-Private-Network: true가 예상됩니다. 코드·브랜치가 같아도 서버를 재시작하지 않으면 이전 설정으로 동작합니다.
+
+측정 유효시간은 새 절차 1.1.0에서 30초입니다. 1.0.0으로 생성한 기존 세션은 5초를 유지하므로 프론트엔드·AI에서 승인 버전을 다시 조회하고 새 세션을 생성합니다. `measurement-freshness.md` 참고.
