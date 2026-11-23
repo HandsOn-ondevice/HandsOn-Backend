@@ -156,10 +156,10 @@ Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으
 
 세션 생성에 `resumePolicyVersion:"2.0"`을 명시하면 resume·requestRecovery에서 현재 holdId·cursorId와 연결된 작업자 confirmation을 검증·기록합니다. resume는 요청 안에서 센서를 재점검하며, 실패 시도가 없는 자동 보류에서도 사용할 수 있습니다. 생략은 기존 1.0입니다. workflowVersion과 독립적으로 선택하며 자세한 경로·확인·오류·멱등성은 [pause-resume.md](pause-resume.md)를 참고하세요.
 
-## 초안 준비물·주의사항 보존
-
-POST /procedures/drafts는 선택적인 materials/precautions 배열을 받고, 생략 시 원문에 명시된 목록을 규칙으로 추출합니다. PATCH /procedures/{id}/draft는 두 배열을 포함한 부분 수정을 지원하며 생략한 항목을 보존합니다. 승인 시 materials→materials/equipment 및 precautions를 같은 값으로 복사합니다. 실제 AI 호출로 표시하지 않으며 기존 기록을 자동 변경하지 않습니다. 요청 예시와 TEST4 보완 절차는 [draft-content.md](draft-content.md)를 참고하세요.
-
 ## AI 경로 점검과 전용 초안 생성
 
 준비물 추출과 완전한 AI 초안 생성을 구분합니다. generationMode=ai는 전용 생성기 미연결 시 DRAFT_NOT_CONNECTED이고, 설정한 생성기의 응답 오류는 DRAFT_UNAVAILABLE입니다. 규칙·AI 생성 여부는 generation과 generator를 확인합니다. 명령 제안·재측정·TTS binary 응답과 아직 AI 측 구현이 필요한 계약은 [ai-integration-audit.md](ai-integration-audit.md)에 정리했습니다.
+
+## 초안 준비물·주의사항 보존
+
+POST /procedures/drafts는 선택적인 materials/precautions 배열을 받고, 생략 시 원문에 명시된 목록을 규칙으로 추출합니다. PATCH /procedures/{id}/draft는 두 배열을 포함한 부분 수정을 지원하며 생략한 항목을 보존합니다. 승인 시 materials→materials/equipment 및 precautions를 같은 값으로 복사합니다. 실제 AI 호출로 표시하지 않으며 기존 기록을 자동 변경하지 않습니다. 요청 예시와 TEST4 보완 절차는 [draft-content.md](draft-content.md)를 참고하세요.
