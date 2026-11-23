@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "HandsOn Edge API",
-    "description": "오렌지파이 센서·LED와 simulation을 지원하는 로컬 백엔드. 마음AI 미연결.",
-    "version": "0.1.0"
+    "description": "오렌지파이 센서·LED·보드 AI 연동 및 버전별 정리·제출 흐름을 지원하는 로컬 API.",
+    "version": "0.2.0"
   },
   "paths": {
     "/api/v1/system/health": {
@@ -2067,6 +2067,157 @@
         ],
         "title": "ClarifyCommand"
       },
+      "CleanupAttempt": {
+        "properties": {
+          "attemptId": {
+            "type": "string",
+            "title": "Attemptid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "requestedAt": {
+            "type": "string",
+            "title": "Requestedat"
+          },
+          "completedAt": {
+            "type": "string",
+            "title": "Completedat"
+          },
+          "validUntil": {
+            "type": "string",
+            "title": "Validuntil"
+          },
+          "bootId": {
+            "type": "string",
+            "title": "Bootid"
+          },
+          "response": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Response"
+          },
+          "evidenceId": {
+            "type": "string",
+            "title": "Evidenceid"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "attemptId",
+          "status",
+          "requestedAt",
+          "completedAt",
+          "validUntil",
+          "bootId",
+          "response",
+          "evidenceId"
+        ],
+        "title": "CleanupAttempt"
+      },
+      "CleanupCheckCommand": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "setCleanupCheck",
+            "title": "Type"
+          },
+          "checkId": {
+            "type": "string",
+            "enum": [
+              "powerOff",
+              "cables",
+              "storage"
+            ],
+            "title": "Checkid"
+          },
+          "checked": {
+            "type": "boolean",
+            "title": "Checked"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "checkId",
+          "checked"
+        ],
+        "title": "CleanupCheckCommand"
+      },
+      "CleanupCommand": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "requestCleanup",
+              "submitResult"
+            ],
+            "title": "Type"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "CleanupCommand"
+      },
+      "CleanupState": {
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/CleanupAttempt"
+            },
+            "type": "array",
+            "title": "Attempts"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/PreparationResult"
+            },
+            "type": "array",
+            "title": "Checks"
+          },
+          "deviceReleasedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Devicereleasedat"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "attempts",
+          "checks",
+          "deviceReleasedAt"
+        ],
+        "title": "CleanupState"
+      },
       "CommandRequest": {
         "properties": {
           "requestId": {
@@ -2085,6 +2236,12 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PreparationCheck"
+              },
+              {
+                "$ref": "#/components/schemas/CleanupCommand"
+              },
+              {
+                "$ref": "#/components/schemas/CleanupCheckCommand"
               },
               {
                 "$ref": "#/components/schemas/SimpleCommand"
@@ -2120,15 +2277,18 @@
                 "completePreparation": "#/components/schemas/SimpleCommand",
                 "dismissVoiceClarification": "#/components/schemas/DismissCommand",
                 "pause": "#/components/schemas/SimpleCommand",
+                "requestCleanup": "#/components/schemas/CleanupCommand",
                 "requestExecutionSample": "#/components/schemas/SampleCommand",
                 "requestRecovery": "#/components/schemas/RecoveryCommand",
                 "requestRecoveryRemeasurement": "#/components/schemas/RemeasureCommand",
                 "requestVoiceClarification": "#/components/schemas/ClarifyCommand",
                 "resolveVoiceClarification": "#/components/schemas/ResolveCommand",
                 "resume": "#/components/schemas/SimpleCommand",
+                "setCleanupCheck": "#/components/schemas/CleanupCheckCommand",
                 "setPreparationCheck": "#/components/schemas/PreparationCheck",
                 "startDeviceCheck": "#/components/schemas/SimpleCommand",
-                "startExecution": "#/components/schemas/SimpleCommand"
+                "startExecution": "#/components/schemas/SimpleCommand",
+                "submitResult": "#/components/schemas/CleanupCommand"
               }
             }
           }
@@ -2233,6 +2393,15 @@
             "minLength": 1,
             "pattern": "^[A-Za-z0-9_.:-]+$",
             "title": "Requestid"
+          },
+          "workflowVersion": {
+            "type": "string",
+            "enum": [
+              "1.0",
+              "2.0"
+            ],
+            "title": "Workflowversion",
+            "default": "1.0"
           },
           "procedureId": {
             "type": "string",
@@ -3049,6 +3218,8 @@
               "readyToExecute",
               "running",
               "held",
+              "awaitingCleanup",
+              "readyToSubmit",
               "completed",
               "cancelled"
             ],
@@ -3119,6 +3290,68 @@
               }
             ],
             "title": "Holdreason"
+          },
+          "workflowVersion": {
+            "type": "string",
+            "enum": [
+              "1.0",
+              "2.0"
+            ],
+            "title": "Workflowversion",
+            "default": "1.0"
+          },
+          "cleanup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CleanupState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "submission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Submission"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "measurementCompletedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measurementcompletedat"
+          },
+          "submittedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submittedat"
+          },
+          "resultId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resultid"
           }
         },
         "additionalProperties": true,
@@ -3233,6 +3466,59 @@
           "text"
         ],
         "title": "SimulationTranscript"
+      },
+      "Submission": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_submitted",
+              "submitted"
+            ],
+            "title": "Status"
+          },
+          "submittedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submittedat"
+          },
+          "resultId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resultid"
+          },
+          "sessionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessionid"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "status",
+          "submittedAt",
+          "resultId"
+        ],
+        "title": "Submission"
       },
       "TranscriptionRequest": {
         "properties": {

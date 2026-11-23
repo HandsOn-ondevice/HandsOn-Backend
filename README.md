@@ -2,7 +2,9 @@
 
 오렌지파이에 배포하는 로컬 API 서버입니다. **simulation과 실제 초음파·조도 센서·LED를 사용하는 hardware 모드**를 지원합니다. 2026-11-23 사용자 실행 결과로 실제 센서값 변화와 API 작업 시작 시 LED 점등·일시정지 시 소등을 확인했습니다. 마음AI·음성 입출력·Android 앱의 실제 API 연결은 별도 통합 대상입니다.
 
-## 바로 실행
+## 로컬 개발 환경에서 실행
+
+운영 오렌지파이는 `handson-backend.service` 사용자 서비스로 자동 실행됩니다. 보드에서 uvicorn을 직접 실행하지 않습니다. 재시작은 `systemctl --user restart handson-backend.service`, 설정은 보드 저장소의 `.env`를 사용합니다. 아래 명령은 별도 로컬 개발 환경용입니다.
 
 Python 3.11 이상이 필요합니다. 현재 개발 환경의 Python 3.13에서 검증했습니다.
 
@@ -155,3 +157,7 @@ DB에는 녹음 원본도 BLOB으로 보관합니다. 업로드 제한은 파일
 이 서버는 **단일 worker·오렌지파이 한 대·키트 회로 한 개**를 기준으로 구현했습니다. SSH 종료 후 지속 실행·재부팅 자동 실행·마음AI 통합은 아직 검증 대상입니다.
 
 측정 유효시간의 적용 버전과 AI 응답 대기시간 구분은 `docs/measurement-freshness.md`를 참고하세요.
+
+## API-10 정리·제출 연동
+
+새 앱은 세션 생성에 `workflowVersion:"2.0"`을 명시합니다. 측정 완료 → `awaitingCleanup` → 작업자 정리 확인 → `readyToSubmit` → `submitResult` 순서이며 제출 시 숙련자에게 공개합니다. 기존 앱·세션의 1.0 흐름은 유지합니다. 요청 예시와 오류·복귀 계약은 [정리·제출 가이드](docs/cleanup-submission.md)를 참고하세요.

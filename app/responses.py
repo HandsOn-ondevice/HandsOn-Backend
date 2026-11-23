@@ -72,6 +72,31 @@ class Procedure(Output):
     dataOrigin: Literal["simulation", "hardware"]
 
 
+class CleanupAttempt(Output):
+    attemptId: str
+    status: Literal["passed", "failed"]
+    requestedAt: str
+    completedAt: str
+    validUntil: str
+    bootId: str
+    response: dict[str, Any]
+    evidenceId: str
+    issue: dict[str, Any] | None = None
+
+
+class CleanupState(Output):
+    attempts: list[CleanupAttempt]
+    checks: list[PreparationResult]
+    deviceReleasedAt: str | None
+
+
+class Submission(Output):
+    status: Literal["not_submitted", "submitted"]
+    submittedAt: str | None
+    resultId: str | None
+    sessionId: str | None = None
+
+
 class Session(Output):
     sessionId: str
     operatorId: str
@@ -86,6 +111,8 @@ class Session(Output):
         "readyToExecute",
         "running",
         "held",
+        "awaitingCleanup",
+        "readyToSubmit",
         "completed",
         "cancelled",
     ]
@@ -98,3 +125,9 @@ class Session(Output):
     deviceChecks: list[dict[str, Any]]
     pendingJob: dict[str, Any] | None
     holdReason: dict[str, Any] | None
+    workflowVersion: Literal["1.0", "2.0"] = "1.0"
+    cleanup: CleanupState | None = None
+    submission: Submission | None = None
+    measurementCompletedAt: str | None = None
+    submittedAt: str | None = None
+    resultId: str | None = None

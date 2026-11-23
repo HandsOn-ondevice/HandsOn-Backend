@@ -27,7 +27,7 @@ Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulat
 
 ## 기존 앱 타입과 달라지는 부분
 
-- `phase`: `preparing | awaitingDeviceCheck | readyToExecute | running | held | completed | cancelled`. 기존 앱의 4개 상태만으로 보류·완료·취소를 표현하지 않습니다.
+- `phase`: `preparing | awaitingDeviceCheck | readyToExecute | running | held | awaitingCleanup | readyToSubmit | completed | cancelled`. awaitingCleanup/readyToSubmit은 workflowVersion 2.0 세션에서만 사용합니다. 기존 앱의 4개 상태만으로 보류·완료·취소를 표현하지 않습니다.
 - `procedure.execution.provenance`: **`approved`**. 현재 앱의 `'mock-draft'` 고정을 확장해야 합니다.
 - `dataOrigin: simulation`과 `executionMode: simulation`을 앱에 표시합니다. `source: api`는 실측 표시가 아닙니다.
 - `procedure.deviceId=kit-circuit-01`은 실험 대상이고, `procedure.deviceCheck.deviceId=orange-pi-01`은 게이트웨이입니다.
@@ -76,6 +76,9 @@ Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulat
 | `requestVoiceClarification` | 현재 `cursorId`, 1~200자 `utterance` |
 | `resolveVoiceClarification` | `commandId`, `choice: repeatGuidance | remeasure | doNothing` |
 | `dismissVoiceClarification` | 현재 `commandId` |
+| `requestCleanup` | 2.0 정리 단계의 출력 종료 재시도 |
+| `setCleanupCheck` | 2.0 정리 단계, checkId: powerOff/cables/storage, checked: true |
+| `submitResult` | 2.0 정리 확인 완료 후 결과 제출·공개 |
 
 `resume`은 새 센서 점검을 하고 예전 측정을 완료 근거로 사용하지 않습니다. 일반 일시정지 뒤에는 새 `requestExecutionSample`, 복구 점검 뒤에는 `requestRecoveryRemeasurement`를 요청합니다. 모든 명령은 최신 revision으로 보내야 합니다.
 
@@ -89,7 +92,7 @@ Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulat
 - 동일 명령 ID는 DB 재시작 후에도 재적용되지 않습니다. 현재 자동 만료 정책은 없습니다.
 - 규칙 거절도 감사 이벤트로 저장되어 revision이 증가할 수 있습니다. 오류 응답의 `session` 또는 GET으로 동기화합니다.
 - `423`은 센서·장치·점검 기준에 따른 차단입니다. `422`는 입력 오류 또는 명확화/검토 필요, `503`은 저장소·STT·TTS 준비 실패입니다.
-- DB 트랜잭션 실패 시 성공으로 응답하지 않습니다. 장치 적용 실패도 완료·취소 확정을 막습니다.
+- DB 트랜잭션 실패 시 성공으로 응답하지 않습니다. 장치 적용 실패도 완료·취소 확정을 막습니다. 단, 2.0 마지막 측정 이후 출력 종료 실패는 확정 측정을 보존하고 awaitingCleanup에서 출력 종료만 재시도합니다.
 
 오류 형식:
 
@@ -142,3 +145,7 @@ Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으
 설치·권한은 `deployment.md`, 팀 전달 요약은 `hardware-handoff.md`를 참고하세요.
 
 신규 기본 거리 절차는 `kit-distance@1.1.0`, 측정 유효시간은 `staleAfterMs=30000`입니다. 기존 `1.0.0`과 생성된 세션의 5초 기준은 유지합니다. 새 세션에서 새 승인 버전을 선택해야 하며 AI HTTP 타임아웃은 별도입니다. `measurement-freshness.md`를 참고하세요.
+
+## API-10 정리·제출 (workflowVersion 2.0)
+
+세션 생성에 `workflowVersion:"2.0"`을 명시하면 마지막 회차에서 `awaitingCleanup`으로 전환하고, `requestCleanup`·`setCleanupCheck`·`submitResult`로 정리 근거를 저장한 뒤 제출 시 결과를 공개합니다. `readyToSubmit`은 필수 확인 완료 상태입니다. 생략 시 기존 1.0 흐름을 유지합니다. 명령·응답·공개 조건·멱등성·복귀 계약은 [cleanup-submission.md](cleanup-submission.md)를 참고하세요.
