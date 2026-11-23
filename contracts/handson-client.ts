@@ -1,7 +1,7 @@
 /** Backend contract helper. Adapt the frontend's phase/provenance types before injecting it. */
 export type Phase =
   | 'preparing' | 'awaitingDeviceCheck' | 'readyToExecute' | 'running'
-  | 'held' | 'completed' | 'cancelled';
+  | 'held' | 'awaitingCleanup' | 'readyToSubmit' | 'completed' | 'cancelled';
 
 export interface Cursor {
   cursorId: string;
@@ -15,6 +15,15 @@ export interface BackendSession {
   operatorId: string;
   revision: number;
   phase: Phase;
+  workflowVersion?: '1.0' | '2.0';
+  resultId?: string | null;
+  submittedAt?: string | null;
+  submission?: {
+    status: 'not_submitted' | 'submitted';
+    resultId: string | null;
+    submittedAt: string | null;
+    sessionId?: string | null;
+  } | null;
   source: 'api';
   dataOrigin: 'simulation' | 'hardware';
   executionMode: 'simulation' | 'hardware';
@@ -38,6 +47,8 @@ export type Command =
   | { type: 'completePreparation' | 'startDeviceCheck' | 'startExecution' | 'pause' | 'resume' | 'cancel' }
   | { type: 'requestExecutionSample'; cursorId: string }
   | { type: 'completeExecutionStep'; cursorId: string; sampleAttemptId: string }
+  | { type: 'requestCleanup' | 'submitResult' }
+  | { type: 'setCleanupCheck'; checkId: 'powerOff' | 'cables' | 'storage'; checked: true }
   | { type: 'requestRecovery'; cursorId: string; blockedAttemptId: string }
   | { type: 'requestRecoveryRemeasurement'; cursorId: string; recoveryId: string }
   | { type: 'requestVoiceClarification'; cursorId: string; utterance: string }
@@ -85,11 +96,13 @@ export class HandsOnApi {
 
   createSession(input: {
     requestId: string;
+    workflowVersion?: '1.0' | '2.0';
     operatorId: 'operator-01';
     procedure: { procedureId: string; version: string };
   }): Promise<BackendSession> {
     return this.request('/sessions', 'POST', {
       requestId: input.requestId, operatorId: input.operatorId,
+      ...(input.workflowVersion ? { workflowVersion: input.workflowVersion } : {}),
       procedureId: input.procedure.procedureId, procedureVersion: input.procedure.version,
       workProfileId: 'kit-distance-v1',
     });

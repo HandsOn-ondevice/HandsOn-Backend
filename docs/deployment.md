@@ -62,11 +62,14 @@ sudo find "$handson_db_dir" -maxdepth 1 -type f -name 'handson.db*' -exec chmod 
 
 ## 실행 위치 구분
 
-**보드 SSH 터미널**에서 실행하고 창을 유지합니다. 같은 회로에 다른 서버·측정 프로그램을 동시에 실행하지 않습니다.
+현재 운영 보드는 사용자 서비스 `handson-backend.service`로 자동 실행됩니다. **보드 SSH 터미널**에서 상태·로그·재시작을 관리합니다. uvicorn을 직접 실행하거나 같은 회로에 별도 서버·측정 프로그램을 동시에 실행하지 않습니다.
 
 ```sh
 cd /home/orangepi/handson/HandsOn-Backend-git
-HANDSON_MODE=hardware .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1
+systemctl --user status handson-backend.service --no-pager
+journalctl --user -u handson-backend.service -n 50 --no-pager
+# 코드·설정 변경 후 진행 중인 실험이 없을 때만 재시작
+systemctl --user restart handson-backend.service
 ```
 
 **맥북 로컬 터미널**에서 API를 확인합니다. 토큰은 서버 설정에 맞춥니다. LED 스크립트는 맥북 저장소 루트에서 실행합니다.
@@ -85,15 +88,16 @@ LED 검증은 새 세션에서 준비 확인→점검→시작(점등)→일시�
 
 `voice/interpret`에 같은 보드의 명령 해석 에이전트(HandsOn-AI `handson-agent.service`, `127.0.0.1:8767`)를 쓰려면 `HANDSON_AGENT_URL`·`HANDSON_AGENT_TOKEN_FILE`을 더합니다. 에이전트가 꺼져 있거나 응답이 잘못되면 fixture 규칙으로 응답합니다. `/transcriptions`에 보드 STT(HandsOn-AI `handson-stt.service`, `127.0.0.1:8768`)를 쓰려면 `HANDSON_STT_URL`·`HANDSON_STT_TOKEN_FILE`을 더합니다. STT가 꺼져 있으면 `503 STT_UNAVAILABLE`로 재시도를 안내합니다. `/speech` 안내 음성에 보드 TTS를 쓰려면 `HANDSON_TTS_URL`·`HANDSON_TTS_TOKEN_FILE`을 더합니다(같은 음성 서비스, 8768). 앱 녹음(M4A)을 받으려면 보드에 PyAV(`python3 -m pip install --user av`) 또는 ffmpeg가 필요합니다.
 
-```sh
-HANDSON_MODE=hardware \
-HANDSON_AGENT_URL=http://127.0.0.1:8767 \
-HANDSON_AGENT_TOKEN_FILE=/home/orangepi/handson/HandsOn_OrangePi_Starter_20261113/hands_on_agent_service/runtime/app_token.txt \
-HANDSON_STT_URL=http://127.0.0.1:8768 \
-HANDSON_STT_TOKEN_FILE=/home/orangepi/handson/HandsOn_OrangePi_Starter_20261113/hands_on_agent_service/runtime/app_token.txt \
-HANDSON_TTS_URL=http://127.0.0.1:8768 \
-HANDSON_TTS_TOKEN_FILE=/home/orangepi/handson/HandsOn_OrangePi_Starter_20261113/hands_on_agent_service/runtime/app_token.txt \
-.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1
+기존 보드 `.env`의 설정 예시입니다. 실제 토큰 값은 출력하거나 공유하지 않습니다. 서비스가 이 파일을 읽으며, 변경 후에는 위 사용자 서비스를 재시작합니다.
+
+```dotenv
+HANDSON_MODE=hardware
+HANDSON_AGENT_URL=http://127.0.0.1:8767
+HANDSON_AGENT_TOKEN_FILE=/home/orangepi/handson/HandsOn_OrangePi_Starter_20261113/hands_on_agent_service/runtime/app_token.txt
+HANDSON_STT_URL=http://127.0.0.1:8768
+HANDSON_STT_TOKEN_FILE=/home/orangepi/handson/HandsOn_OrangePi_Starter_20261113/hands_on_agent_service/runtime/app_token.txt
+HANDSON_TTS_URL=http://127.0.0.1:8768
+HANDSON_TTS_TOKEN_FILE=/home/orangepi/handson/HandsOn_OrangePi_Starter_20261113/hands_on_agent_service/runtime/app_token.txt
 ```
 
 ## 보드 업데이트
@@ -106,4 +110,4 @@ HANDSON_TTS_TOKEN_FILE=/home/orangepi/handson/HandsOn_OrangePi_Starter_20261113/
 
 `scripts/backup.py <새 백업 경로> --source <실제 DB 경로>`는 SQLite 온라인 백업 API를 사용하며 기존 백업에 덮어쓰지 않습니다. 수동 복원은 서버 종료 후 현재 DB·WAL을 일관되게 보존한 다음 수행합니다.
 
-`deploy/handson.service`는 템플릿입니다. 계정 orangepi, 실제 Git 경로·환경 파일·데이터 경로로 맞춘 후 설치해야 합니다. 템플릿 계정 handson은 이 보드에 검증된 계정이 아닙니다. 그룹 변경 후 서비스도 재시작해야 합니다. 이 작업에서는 서비스 설치, 재부팅 자동 실행, SSH 종료 후 지속 실행을 검증하지 않았습니다.
+현재 운영 보드는 팀원이 등록한 사용자 서비스 `handson-backend.service`를 사용합니다. 설정은 `~/handson/HandsOn-Backend-git/.env`입니다. 팀원에게 자동 실행·실제 STT 동작 확인을 인계받았으며 이 변경에서 서비스 등록이나 재부팅 검증을 다시 수행하지 않았습니다. `deploy/handson.service`는 별도 설치용 템플릿이므로 운영 보드에 중복 설치하지 않습니다. 그룹 변경 후에는 기존 사용자 서비스를 재시작해야 합니다.

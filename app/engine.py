@@ -490,8 +490,12 @@ def apply_command(session, command, clock, request_id, diagnostics):
         count = sum(a["status"] == "valid" for a in execution["attempts"])
         execution["cursor"] = cursor_for(session, count)
         if execution["cursor"] is None:
-            session.update(phase="completed", completedAt=clock.iso())
-            event(session, clock, "sessionCompleted", request_id)
+            if session.get("workflowVersion") == "2.0":
+                session.update(phase="awaitingCleanup", measurementCompletedAt=clock.iso())
+                event(session, clock, "measurementCompleted", request_id)
+            else:
+                session.update(phase="completed", completedAt=clock.iso())
+                event(session, clock, "sessionCompleted", request_id)
         return
     raise DomainError("INVALID_COMMAND", "허용되지 않은 명령입니다.", 400)
 

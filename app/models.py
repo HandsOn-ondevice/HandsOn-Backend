@@ -14,6 +14,7 @@ class Model(BaseModel):
 
 class CreateSession(Model):
     requestId: Id
+    workflowVersion: Literal["1.0", "2.0"] = "1.0"
     procedureId: Id = "kit-distance"
     procedureVersion: Id = CURRENT_KIT_VERSION
     workProfileId: Literal["kit-distance-v1"] = "kit-distance-v1"
@@ -35,6 +36,16 @@ class SimpleCommand(Model):
 class SampleCommand(Model):
     type: Literal["requestExecutionSample"]
     cursorId: Id
+
+
+class CleanupCommand(Model):
+    type: Literal["requestCleanup", "submitResult"]
+
+
+class CleanupCheckCommand(Model):
+    type: Literal["setCleanupCheck"]
+    checkId: Literal["powerOff", "cables", "storage"]
+    checked: StrictBool
 
 
 class CompleteCommand(Model):
@@ -74,6 +85,8 @@ class ResolveCommand(Model):
 
 Command = Annotated[
     PreparationCheck
+    | CleanupCommand
+    | CleanupCheckCommand
     | SimpleCommand
     | SampleCommand
     | CompleteCommand

@@ -4,7 +4,7 @@ import threading
 from copy import deepcopy
 from pathlib import Path
 
-from app import engine
+from app import cleanup, engine
 from app.adapters import (
     AgentIntents,
     BoardStt,
@@ -102,6 +102,10 @@ class Service:
                 )
             # Never resume in-flight tasks, stale diagnostics or physical actions after restart.
             for s in self.db.list(db, "session"):
+                if s["phase"] in cleanup.PHASES:
+                    # Persisted human checks survive restart; an unreleased device needs a
+                    # fresh stop response (bootId check), never a return to measurement.
+                    continue
                 if s["phase"] not in engine.TERMINAL:
                     engine.hold(
                         s,
@@ -135,11 +139,22 @@ class Service:
     def authorize_session(session, actor):
         if actor != "expert-01" and session["operatorId"] != actor:
             raise DomainError("FORBIDDEN", "다른 작업자의 세션입니다.", 403)
+        if (
+            actor == "expert-01"
+            and session.get("workflowVersion") == "2.0"
+            and not cleanup.published(session)
+        ):
+            raise DomainError("RESULT_NOT_SUBMITTED", "아직 제출되지 않은 결과입니다.", 404)
 
     def session(self, identifier, actor):
         s = self.get("session", identifier)
         self.authorize_session(s, actor)
         return s
+
+    @staticmethod
+    def authorize_result(session, actor):
+        if actor == "expert-01" and not cleanup.published(session):
+            raise DomainError("RESULT_NOT_SUBMITTED", "아직 제출되지 않은 결과입니다.", 404)
 
     def mutate(self, actor, request_id, scope, payload, operation):
         fingerprint = hashlib.sha256(encode([scope, payload]).encode()).hexdigest()
@@ -260,7 +275,11 @@ class Service:
         def operation(db):
             if actor != request.operatorId:
                 raise DomainError("FORBIDDEN", "인증된 작업자와 operatorId가 다릅니다.", 403)
-            active = [s for s in self.db.list(db, "session") if s["phase"] not in engine.TERMINAL]
+            active = [
+                s
+                for s in self.db.list(db, "session")
+                if s["phase"] not in engine.TERMINAL and not cleanup.released(s)
+            ]
             if active:
                 raise DomainError(
                     "DEVICE_BUSY",
@@ -277,6 +296,7 @@ class Service:
                 "dataOrigin": self.device.origin,
                 "executionMode": self.settings.mode,
                 "schemaVersion": "1.0",
+                "workflowVersion": request.workflowVersion,
                 "procedure": p,
                 "phase": "preparing",
                 "revision": 0,
@@ -296,13 +316,17 @@ class Service:
                 "clientSeenMonotonic": self.clock.monotonic(),
                 "bootId": self.clock.boot_id,
             }
+            if request.workflowVersion == "2.0":
+                cleanup.initialize(s)
             engine.event(s, self.clock, "sessionCreated", request.requestId)
             self.db.put(db, "session", s["sessionId"], s)
             return 201, s
 
-        return self.mutate(
-            actor, request.requestId, "session.create", request.model_dump(), operation
-        )
+        payload = request.model_dump()
+        if request.workflowVersion == "1.0":
+            # Preserve fingerprints saved before workflowVersion existed.
+            payload.pop("workflowVersion")
+        return self.mutate(actor, request.requestId, "session.create", payload, operation)
 
     async def command(self, actor, identifier, request):
         def operation(db):
@@ -316,7 +340,12 @@ class Service:
                     "세션을 생성한 모드와 다릅니다. 원래 모드에서 이어가거나 취소 후 새로 생성하세요.",
                     409,
                 )
-            if self.job_error and request.command.type not in {"pause", "cancel"}:
+            if self.job_error and request.command.type not in {
+                "pause",
+                "cancel",
+                "setCleanupCheck",
+                "submitResult",
+            }:
                 raise DomainError(
                     "SERVICE_UNAVAILABLE", "백그라운드 작업 오류로 재시작·재점검이 필요합니다.", 503
                 )
@@ -328,6 +357,25 @@ class Service:
                 )
             if len(s["events"]) >= 10000 and request.command.type not in {"pause", "cancel"}:
                 raise DomainError("SESSION_LIMIT", "세션 이벤트 한도에 도달했습니다.", 409)
+            if request.command.type in cleanup.COMMANDS:
+                error = None
+                try:
+                    cleanup.apply(
+                        s,
+                        request.command.model_dump(),
+                        self.clock,
+                        request.requestId,
+                        lambda: self._led(db, False),
+                    )
+                except DomainError as exc:
+                    error = exc
+                engine.touch(s, self.clock)
+                self.db.put(db, "session", identifier, s)
+                return (
+                    (error.status, {**error.body(request.requestId), "session": s})
+                    if error
+                    else (200, s)
+                )
             status, error = 200, None
             before = deepcopy(s)
             try:
@@ -348,7 +396,9 @@ class Service:
                     issue={"code": exc.code, "message": exc.message},
                 )
             s["clientSeenMonotonic"] = self.clock.monotonic()
-            if error is None or s["phase"] in {"held", "cancelled", "completed"}:
+            if (error is None or s["phase"] in {"held", "cancelled", "completed"}) and not (
+                cleanup.released(s) or before["phase"] in engine.TERMINAL
+            ):
                 result = self._led(db, s["phase"] == "running")
                 s["actuator"] = result
                 engine.event(
@@ -358,7 +408,29 @@ class Service:
                     request.requestId,
                     result=result,
                 )
-                if not result["success"]:
+                if s["phase"] == "awaitingCleanup" and error is None:
+                    if not cleanup.record_stop(s, result, self.clock, request.requestId):
+                        status, error = (
+                            423,
+                            DomainError(
+                                "CLEANUP_OUTPUT_FAILED",
+                                "측정은 저장됐지만 출력 종료에 실패했습니다.",
+                                423,
+                            ),
+                        )
+                elif not result["success"] and before["phase"] in cleanup.PHASES:
+                    s = before
+                    s["actuator"] = result
+                    cleanup.record_stop(s, result, self.clock, request.requestId)
+                    status, error = (
+                        423,
+                        DomainError(
+                            "CLEANUP_OUTPUT_FAILED",
+                            "출력 종료에 실패했습니다. 정리를 재시도하세요.",
+                            423,
+                        ),
+                    )
+                elif not result["success"]:
                     # Preserve the last committed cursor; an unconfirmed actuator result cannot
                     # commit measurement completion or terminal state.
                     s = before
@@ -483,7 +555,7 @@ class Service:
         await asyncio.gather(*self.tasks, return_exceptions=True)
         with self.db.transaction() as db:
             for s in self.db.list(db, "session"):
-                if s["phase"] not in engine.TERMINAL:
+                if s["phase"] not in engine.TERMINAL and s["phase"] not in cleanup.PHASES:
                     engine.hold(
                         s,
                         self.clock,
@@ -719,7 +791,7 @@ class Service:
     def review(self, actor, identifier, request):
         def operation(db):
             s = self._get(db, "session", identifier)
-            if s["phase"] != "completed":
+            if not cleanup.published(s):
                 raise DomainError("INVALID_STATE", "완료된 결과만 검토할 수 있습니다.")
             review = {
                 "id": uid("review"),
@@ -768,19 +840,32 @@ class Service:
                         "executionMode": s.get("executionMode", "simulation"),
                         "status": "reviewed" if s.get("reviews") else "pending",
                         "summary": f"유효 측정 {self.count(s)}회",
-                        "submittedLabel": s["updatedAt"],
+                        "submittedLabel": s.get("submittedAt", s["updatedAt"]),
                     }
                     for s in sessions
-                    if s["phase"] == "completed"
+                    if cleanup.published(s)
                 ],
                 "recentWork": [],
             }
         own = [s for s in sessions if s["operatorId"] == actor]
-        active = next((s for s in own if s["phase"] not in engine.TERMINAL), None)
+        pending = sorted(
+            (s for s in own if s["phase"] not in engine.TERMINAL),
+            key=lambda s: (not cleanup.released(s), s["createdAt"]),
+            reverse=True,
+        )
+        active = next(iter(pending), None)
         return {
             "researcherName": "작업자",
             "deviceStatus": "connected",
             "dataOrigin": self.device.origin,
+            "pendingSessions": [
+                {
+                    "sessionId": s["sessionId"],
+                    "phase": s["phase"],
+                    "workflowVersion": s.get("workflowVersion", "1.0"),
+                }
+                for s in pending
+            ],
             "ongoingSession": {
                 "id": active["sessionId"],
                 "title": active["procedure"]["title"],
@@ -788,6 +873,9 @@ class Service:
                 "environmentId": "kit-lab",
                 "deviceId": "orange-pi-01",
                 "status": "held" if active["phase"] == "held" else "running",
+                "phase": active["phase"],
+                "workflowVersion": active.get("workflowVersion", "1.0"),
+                "resultId": active.get("resultId"),
                 "dataOrigin": active.get("dataOrigin", "simulation"),
                 "executionMode": active.get("executionMode", "simulation"),
                 "savedAtLabel": active["updatedAt"],
@@ -816,7 +904,7 @@ class Service:
                     "status": "complete",
                 }
                 for s in own
-                if s["phase"] == "completed"
+                if cleanup.published(s)
             ],
         }
 
