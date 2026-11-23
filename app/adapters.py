@@ -88,13 +88,31 @@ class SimulatedDevice:
                 "message": f"모의 센서 상태: {scenario}",
             }
 
+        light_sensor = {
+            "sensorId": "light-01",
+            "status": "passed",
+            "checkedAt": clock.iso(),
+            "readings": [
+                {
+                    "metricId": "lightRaw",
+                    "value": 2400,
+                    "unit": "adc",
+                    "observedAt": clock.iso(),
+                    "source": "api",
+                    "dataOrigin": self.origin,
+                    "sampleSequence": sequence,
+                    "bootId": clock.boot_id,
+                }
+            ],
+        }
+
         return {
             "deviceId": "orange-pi-01",
             "source": "api",
             "dataOrigin": self.origin,
             "connection": "disconnected" if scenario == "disconnected" else "connected",
             "checkedAt": clock.iso(),
-            "sensors": [sensor],
+            "sensors": [sensor, light_sensor],
         }
 
     def set_led(self, state, config):
