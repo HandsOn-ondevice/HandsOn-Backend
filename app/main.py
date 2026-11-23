@@ -17,7 +17,7 @@ from pydantic import TypeAdapter, ValidationError
 from starlette.exceptions import HTTPException
 from starlette.websockets import WebSocketDisconnect
 
-from app.adapters import uid
+from app.adapters import SttRejected, SttUnavailable, uid
 from app.catalog import PROFILE
 from app.config import Settings
 from app.errors import DomainError
@@ -37,6 +37,10 @@ from app.models import (
 )
 from app.responses import DeviceReport, Procedure, Session
 from app.service import Service
+
+# A spoken command is a few seconds of audio; also matches VoiceRequest.text max_length.
+VOICE_COMMAND_BYTES = 2 * 1024 * 1024
+VOICE_TEXT_LIMIT = 200
 
 
 def create_app(settings=None, clock=None, device=None):
@@ -395,8 +399,11 @@ def create_app(settings=None, clock=None, device=None):
     def voice(
         identifier: str, body: VoiceRequest, identity=Depends(operator), svc=Depends(service)
     ):
-        s = svc.session(identifier, identity)
-        interpreted = svc.intents.interpret(body.text, session=deepcopy(s))
+        return propose_voice(svc, identifier, svc.session(identifier, identity), body.text)
+
+    def propose_voice(svc, identifier, s, text):
+        """Interpret text against session s; returns a proposal, never executes it."""
+        interpreted = svc.intents.interpret(text, session=deepcopy(s))
         cursor = (s.get("execution") or {}).get("cursor")
         interpreted.update(
             sessionId=identifier,
@@ -431,19 +438,9 @@ def create_app(settings=None, clock=None, device=None):
             "TTS_NOT_CONNECTED", "마음AI TTS·스피커 미연결입니다. 앱 자막을 사용하세요.", 503
         )
 
-    @app.post("/api/v1/recordings", tags=["recordings"])
-    async def upload(
-        file: Annotated[UploadFile, File()],
-        identity=Depends(expert),
-        svc=Depends(service),
-        idempotency_key: Annotated[str, Header()] = "",
-    ):
-        try:
-            request_id = TypeAdapter(Id).validate_python(idempotency_key)
-        except ValidationError as exc:
-            raise DomainError(
-                "INVALID_REQUEST", "업로드에는 Idempotency-Key가 필요합니다.", 400
-            ) from exc
+    async def read_audio(file, limit=None):
+        """Read an uploaded WAV/M4A/WebM file and check its size, MIME type and signature."""
+        limit = limit or settings.max_upload_bytes
         allowed = {"audio/wav", "audio/x-wav", "audio/mp4", "audio/m4a", "audio/webm"}
         if file.content_type not in allowed:
             raise DomainError("UNSUPPORTED_AUDIO", "WAV·M4A·WebM 오디오를 사용하세요.", 415)
@@ -451,8 +448,12 @@ def create_app(settings=None, clock=None, device=None):
         try:
             while chunk := await file.read(64 * 1024):
                 size += len(chunk)
-                if size > settings.max_upload_bytes:
-                    raise DomainError("UPLOAD_TOO_LARGE", "녹음 크기는 25MiB 이하여야 합니다.", 413)
+                if size > limit:
+                    raise DomainError(
+                        "UPLOAD_TOO_LARGE",
+                        f"녹음 크기는 {limit // (1024 * 1024)}MiB 이하여야 합니다.",
+                        413,
+                    )
                 chunks.append(chunk)
         finally:
             await file.close()
@@ -472,6 +473,61 @@ def create_app(settings=None, clock=None, device=None):
             raise DomainError(
                 "INVALID_AUDIO", "오디오 파일 서명과 MIME 형식이 일치하지 않습니다.", 415
             )
+        return content
+
+    @app.post("/api/v1/sessions/{identifier}/voice/audio", tags=["voice"])
+    async def voice_audio(
+        identifier: str,
+        file: Annotated[UploadFile, File()],
+        identity=Depends(operator),
+        svc=Depends(service),
+    ):
+        """Researcher voice command from the phone mic: board STT, then the same proposal as
+        voice/interpret. The audio is not stored and nothing is executed."""
+        if svc.stt is None:
+            raise DomainError("STT_NOT_CONNECTED", "보드 음성 인식이 설정되지 않았습니다.", 503)
+        svc.session(identifier, identity)
+        content = await read_audio(file, VOICE_COMMAND_BYTES)
+        try:
+            heard = await asyncio.to_thread(svc.stt.transcribe, content, file.content_type)
+        except SttRejected as exc:
+            raise DomainError(
+                exc.code, exc.message or "변환할 수 없는 녹음입니다.", exc.status
+            ) from exc
+        except SttUnavailable as exc:
+            raise DomainError(
+                "STT_UNAVAILABLE",
+                "보드 음성 인식을 사용할 수 없습니다. 잠시 뒤 다시 요청하세요.",
+                503,
+            ) from exc
+        text = " ".join(str(heard["text"]).split())
+        if len(text) > VOICE_TEXT_LIMIT:
+            raise DomainError("VOICE_TOO_LONG", "명령은 한 문장으로 짧게 말해 주세요.", 422)
+        # Interpret against the session as it is after STT, not before.
+        s = svc.session(identifier, identity)
+        interpreted = await asyncio.to_thread(propose_voice, svc, identifier, s, text)
+        interpreted["transcript"] = {
+            "text": text,
+            "dataOrigin": "onDeviceStt",
+            "provider": svc.stt.name,
+            "durationSec": heard.get("durationSec"),
+        }
+        return interpreted
+
+    @app.post("/api/v1/recordings", tags=["recordings"])
+    async def upload(
+        file: Annotated[UploadFile, File()],
+        identity=Depends(expert),
+        svc=Depends(service),
+        idempotency_key: Annotated[str, Header()] = "",
+    ):
+        try:
+            request_id = TypeAdapter(Id).validate_python(idempotency_key)
+        except ValidationError as exc:
+            raise DomainError(
+                "INVALID_REQUEST", "업로드에는 Idempotency-Key가 필요합니다.", 400
+            ) from exc
+        content = await read_audio(file)
         digest = hashlib.sha256(content).hexdigest()
 
         def operation(db):
@@ -483,7 +539,7 @@ def create_app(settings=None, clock=None, device=None):
             metadata = {
                 "id": identifier,
                 "recordingId": identifier,
-                "sizeBytes": size,
+                "sizeBytes": len(content),
                 "mimeType": file.content_type,
                 "sha256": digest,
                 "createdAt": svc.clock.iso(),

@@ -14,6 +14,7 @@ Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulat
 | 세션 명령 | `POST /sessions/{id}/commands` |
 | 구독 | HTTP polling 또는 `/ws/v1/sessions/{id}` |
 | 명령 모의 해석 | `POST /sessions/{id}/voice/interpret` |
+| 음성 녹음 해석 | `POST /sessions/{id}/voice/audio` |
 | 결과·이력 | `GET /results/{sessionId}`, `GET /sessions/{id}/history` |
 | 기록 내보내기 | `GET /sessions/{id}/export?format=json` 또는 `csv` |
 | 숙련자 결과 검토 | `POST /results/{sessionId}/reviews` |
@@ -119,6 +120,8 @@ Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으
 ## 음성·초안 경계
 
 `voice/interpret`에는 `{"text":"완료했어"}`처럼 이미 확보한 텍스트를 보냅니다. 기본값은 제한된 문장 매칭 fixture이며 STT·LLM이 아닙니다. `HANDSON_AGENT_URL`을 주면 같은 보드의 온디바이스 명령 해석 에이전트(HandsOn-AI `agent_service`, 기본 `http://127.0.0.1:8767`)에 발화와 현재 세션 스냅샷을 보내 해석합니다. 이때 응답은 `dataOrigin: onDeviceAgent`, `agent.kind`·`agent.source`, 에이전트 안내문 `speechText`를 함께 담습니다. 에이전트가 꺼져 있거나 실패하면 fixture 규칙으로 돌아가고 `agentFallback`에 사유를 남깁니다. 에이전트도 실행하지 않는 제안만 돌려주며, `command`는 지금처럼 서버가 현재 커서·최신 측정으로 만듭니다. 에이전트 주소는 루프백(127.0.0.1, localhost)만 허용합니다. 반환된 `command`가 있더라도 아직 실행되지 않았습니다. 사람 확인 후 `expectedRevision`·새 request ID와 함께 동일 commands API로 보냅니다. 센서 검증을 우회하지 않습니다. 부정·모호한 문장에는 clarification을 반환합니다.
+
+`voice/audio`는 연구생(operator)이 휴대폰 마이크로 짧게 녹음한 명령을 multipart `file`(WAV·M4A·WebM, 2MiB 이하)로 보냅니다. 보드 STT로 글자로 바꾼 뒤 `voice/interpret`와 같은 방식으로 해석하며, 응답도 같은 형식에 인식한 문장 `transcript`(`text`, `dataOrigin: onDeviceStt`, `durationSec`)를 더합니다. 녹음은 저장하지 않고 아무것도 실행하지 않습니다. 확인 후 반환된 `command`를 commands API로 보냅니다. `HANDSON_STT_URL`이 없으면 `503 STT_NOT_CONNECTED`, STT가 꺼져 있거나 바쁘면 `503 STT_UNAVAILABLE`, 말소리가 없으면 `422 NO_SPEECH`, 인식 문장이 200자를 넘으면 `422 VOICE_TOO_LONG`입니다.
 
 녹음은 `/recordings`로 multipart `file`을 올립니다. 파일 ID·sha256을 저장하고 원본은 인증된 `/recordings/{id}/audio`로 받습니다. `HANDSON_STT_URL`을 주면 `/transcriptions`가 저장된 녹음을 같은 보드의 STT 서비스(HandsOn-AI `agent_service/stt_service.py`, 기본 `http://127.0.0.1:8768`, 마음AI 배포 SenseVoice·VAD 모델)로 보내 실제 전사문을 돌려줍니다. 이때 응답은 `dataOrigin: onDeviceStt`, `provider`, `model`, `durationSec`, 구간별 `segments`를 담고 `status`는 `completed`입니다. 같은 requestId로 다시 요청하면 저장된 결과를 그대로 돌려주며 STT를 다시 실행하지 않습니다. STT 서비스가 꺼져 있거나 바쁘면 `503 STT_UNAVAILABLE`(retryable, 저장하지 않으므로 같은 requestId로 재시도 가능)이고, 말소리가 없거나 형식을 읽을 수 없으면 STT 서비스의 코드(`NO_SPEECH`, `DECODER_MISSING` 등)를 저장된 오류로 돌려줍니다. M4A·WebM은 보드에 PyAV 또는 ffmpeg가 있어야 합니다. `HANDSON_STT_URL`이 없으면 STT는 미연결입니다. 개발 시험을 하려면 숙련자 권한으로 `/simulation/transcripts`에 `{requestId, recordingId, text}`를 등록하고, `/transcriptions`에 `{requestId, recordingId}`를 요청합니다. 결과는 fixture 텍스트이며 실제 인식으로 표시하지 않습니다.
 
