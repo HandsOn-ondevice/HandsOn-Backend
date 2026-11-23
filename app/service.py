@@ -4,12 +4,16 @@ import threading
 from copy import deepcopy
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from app import cleanup, draft_content, engine, resumption
 from app.adapters import (
     AgentIntents,
+    BoardDraft,
     BoardStt,
     BoardTts,
     Clock,
+    DraftUnavailable,
     HardwareDevice,
     SimulatedDevice,
     SimulatedIntents,
@@ -19,7 +23,7 @@ from app.adapters import (
 )
 from app.catalog import LEGACY_POLICY, POLICY, PROFILE, procedure
 from app.errors import DomainError
-from app.models import CURRENT_KIT_VERSION, SimulationConfig
+from app.models import CURRENT_KIT_VERSION, ExecutionPolicy, SimulationConfig
 from app.storage import Database, encode
 
 
@@ -44,6 +48,10 @@ class Service:
             self.intents = AgentIntents(
                 settings.agent_url, token_file.read_text(encoding="utf-8").strip(), self.intents
             )
+        # The same on-device agent also structures expert transcripts into draft steps.
+        self.draft_ai = None
+        if isinstance(self.intents, AgentIntents):
+            self.draft_ai = BoardDraft(settings.agent_url, self.intents.token)
         self.stt = None
         # (actor, requestId) -> Event for transcriptions running now; a duplicate waits for it.
         self._stt_lock = threading.Lock()
@@ -577,6 +585,15 @@ class Service:
             self._led(db, False)
 
     def draft_create(self, actor, request):
+        structure = None
+        if self.draft_ai is not None:
+            try:
+                structure = self.draft_ai.structure(request.confirmedText)
+                if structure["execution"] is not None:
+                    structure["execution"] = ExecutionPolicy(**structure["execution"]).model_dump()
+            except (DraftUnavailable, ValidationError):
+                structure = None  # keep the review-only template below
+
         def operation(db):
             if not request.confirmedText.strip() or not request.title.strip():
                 raise DomainError("INVALID_REQUEST", "제목·확인 텍스트를 입력하세요.", 400)
@@ -609,11 +626,22 @@ class Service:
                     "준비물·주의사항과 원문 인식 오류를 검토하세요.",
                 ],
                 "execution": None,
+                "stepExtraction": {"method": "review-template", "source": "backend"},
                 "dataOrigin": "simulation",
                 "generator": "transcript-rules-v1",
                 "savedAt": self.clock.iso(),
                 "createdBy": actor,
             }
+            if structure is not None:
+                draft.update(
+                    steps=structure["steps"],
+                    execution=structure["execution"],
+                    pendingItems=[
+                        *structure["pendingItems"],
+                        "준비물·주의사항과 원문 인식 오류를 검토하세요.",
+                    ],
+                    stepExtraction={"method": structure["method"], "source": "onDeviceAgent"},
+                )
             self.db.put(db, "draft", identifier, draft)
             return 201, draft
 
