@@ -20,7 +20,7 @@ class Reading(Output):
     unit: str
     observedAt: str
     source: Literal["api"]
-    dataOrigin: Literal["simulation"]
+    dataOrigin: Literal["simulation", "hardware"]
     sampleSequence: int
     bootId: str
 
@@ -35,7 +35,7 @@ class Diagnostic(Output):
 class DeviceReport(Output):
     deviceId: str
     source: Literal["api"]
-    dataOrigin: Literal["simulation"]
+    dataOrigin: Literal["simulation", "hardware"]
     connection: Literal["connected", "disconnected", "error"]
     checkedAt: str
     sensors: list[Diagnostic]
@@ -56,7 +56,7 @@ class Event(Output):
     requestId: str
     occurredAt: str
     source: Literal["api"]
-    dataOrigin: Literal["simulation"]
+    dataOrigin: Literal["simulation", "hardware"]
 
 
 class Procedure(Output):
@@ -69,15 +69,15 @@ class Procedure(Output):
     preparation: list[dict[str, Any]]
     deviceCheck: dict[str, Any]
     execution: dict[str, Any]
-    dataOrigin: Literal["simulation"]
+    dataOrigin: Literal["simulation", "hardware"]
 
 
 class Session(Output):
     sessionId: str
     operatorId: str
     source: Literal["api"]
-    dataOrigin: Literal["simulation"]
-    executionMode: Literal["simulation"]
+    dataOrigin: Literal["simulation", "hardware"]
+    executionMode: Literal["simulation", "hardware"]
     schemaVersion: str
     procedure: Procedure
     phase: Literal[
