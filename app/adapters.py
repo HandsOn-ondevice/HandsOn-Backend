@@ -118,18 +118,8 @@ class HardwareDevice:
     def __init__(self):
         handson_dir = Path(__file__).resolve().parents[2]
 
-        self.ultrasonic_bin = (
-            handson_dir
-            / "hardware"
-            / "tests"
-            / "ultrasonic_once"
-        )
-        self.ldr_script = (
-            handson_dir
-            / "hardware"
-            / "tests"
-            / "ldr_once.py"
-        )
+        self.ultrasonic_bin = handson_dir / "hardware" / "tests" / "ultrasonic_once"
+        self.ldr_script = handson_dir / "hardware" / "tests" / "ldr_once.py"
 
     def _read_distance(self):
         result = subprocess.run(
@@ -155,7 +145,6 @@ class HardwareDevice:
                 continue
 
         raise RuntimeError("유효한 거리값을 찾지 못했습니다.")
-
 
     def _read_light(self):
         result = subprocess.run(

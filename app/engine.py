@@ -80,10 +80,7 @@ def sensor_issue(report, policy, clock, requested_at=None):
         return {"code": "SENSOR_STALE", "message": "이전 프로세스의 측정값입니다."}
     if not policy["distanceMinCm"] <= value <= policy["distanceMaxCm"]:
         return {"code": "DISTANCE_OUT_OF_RANGE", "message": "시연용 거리 조건을 벗어났습니다."}
-    light_sensors = [
-        s for s in report.get("sensors", [])
-        if s.get("sensorId") == "light-01"
-    ]
+    light_sensors = [s for s in report.get("sensors", []) if s.get("sensorId") == "light-01"]
 
     if len(light_sensors) != 1:
         return {
@@ -100,8 +97,7 @@ def sensor_issue(report, policy, clock, requested_at=None):
         }
 
     light_readings = [
-        r for r in light_sensor.get("readings", [])
-        if r.get("metricId") == "lightRaw"
+        r for r in light_sensor.get("readings", []) if r.get("metricId") == "lightRaw"
     ]
 
     if len(light_readings) != 1:

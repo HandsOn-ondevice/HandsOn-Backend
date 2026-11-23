@@ -20,19 +20,13 @@ class Settings:
 
     def __post_init__(self):
         if self.mode not in {"simulation", "hardware"}:
-            raise ValueError(
-                "HANDSON_MODE must be simulation or hardware"
-            )
+            raise ValueError("HANDSON_MODE must be simulation or hardware")
 
         if not self.operator_token or not self.expert_token:
-            raise ValueError(
-                "Both local access tokens must be configured"
-            )
+            raise ValueError("Both local access tokens must be configured")
 
         if self.operator_token == self.expert_token:
-            raise ValueError(
-                "Operator and expert tokens must differ"
-            )
+            raise ValueError("Operator and expert tokens must differ")
 
         if (
             not isfinite(self.job_delay)
@@ -46,9 +40,7 @@ class Settings:
     @classmethod
     def from_env(cls):
         return cls(
-            data_dir=Path(
-                os.getenv("HANDSON_DATA_DIR", "data")
-            ),
+            data_dir=Path(os.getenv("HANDSON_DATA_DIR", "data")),
             mode=os.getenv(
                 "HANDSON_MODE",
                 "simulation",
