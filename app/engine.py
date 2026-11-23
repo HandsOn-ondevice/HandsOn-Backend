@@ -2,6 +2,7 @@ from copy import deepcopy
 from datetime import datetime
 from math import isfinite
 
+from app import resumption
 from app.adapters import uid
 from app.errors import DomainError
 
@@ -214,7 +215,7 @@ def hold(session, clock, request_id, issue):
     for check in session["deviceChecks"]:
         if check["status"] == "checking":
             check.update(status="failed", issue=issue, completedAt=clock.iso())
-    event(session, clock, "sessionHeld", request_id, issue=issue)
+    resumption.record_hold(session, clock, request_id)
 
 
 def apply_command(session, command, clock, request_id, diagnostics):
@@ -241,17 +242,25 @@ def apply_command(session, command, clock, request_id, diagnostics):
     if kind == "resume":
         if session["phase"] != "held":
             raise DomainError("INVALID_STATE", "보류 중인 세션만 재개할 수 있습니다.")
-        issue = sensor_issue(diagnostics(), policy, clock)
+        confirmation_id = resumption.confirm(session, command, clock, request_id)
+        report = diagnostics()
+        issue = sensor_issue(report, policy, clock)
+        resumption.check(session, report, issue, clock, request_id, confirmation_id)
         if issue:
             raise DomainError(issue["code"], issue["message"], 423)
         if not session.get("execution"):
-            session["phase"] = "awaitingDeviceCheck"
+            session["phase"] = (
+                "preparing"
+                if resumption.strict(session) and session.get("resumePhase") == "preparing"
+                else "awaitingDeviceCheck"
+            )
             session["checks"][-1].update(checked=False, confirmedAt=None, evidenceId=None)
         else:
             session["phase"] = "running"
             session["execution"]["needsRemeasurement"] = False
             # The pre-pause attempt is held; a fresh explicit sample is still required.
         session["holdReason"] = None
+        resumption.resolved(session, clock)
         event(session, clock, "sessionResumed", request_id)
         return
     if kind == "setPreparationCheck":
@@ -351,12 +360,14 @@ def apply_command(session, command, clock, request_id, diagnostics):
             raise DomainError("INVALID_STATE", "현재 보류 회차의 실패한 측정이 필요합니다.")
         if session["pendingJob"]:
             raise DomainError("INVALID_STATE", "이미 복구 확인 중입니다.")
+        confirmation_id = resumption.confirm(session, command, clock, request_id)
         recovery = {
             "recoveryId": uid("recovery"),
             "blockedAttemptId": old["attemptId"],
             "cursor": deepcopy(old["cursor"]),
             "requestedAt": clock.iso(),
             "status": "checking",
+            "confirmationEvidenceId": confirmation_id,
         }
         attempt = new_sample(session, clock, request_id, "recoveryCheck", recovery)
         recovery["sampleAttemptId"] = attempt["attemptId"]
@@ -573,6 +584,7 @@ def finish_job(session, clock, diagnostics):
                 recovery["issue"] = issue
             else:
                 session.update(phase="running", holdReason=None)
+                resumption.resolved(session, clock)
                 session["execution"]["needsRemeasurement"] = True
             evidence(session, clock, "recoveryChecked", "sensor", attemptId=attempt["attemptId"])
             event(

@@ -4,7 +4,7 @@ import threading
 from copy import deepcopy
 from pathlib import Path
 
-from app import cleanup, engine
+from app import cleanup, engine, resumption
 from app.adapters import (
     AgentIntents,
     BoardStt,
@@ -290,6 +290,7 @@ class Service:
                 "executionMode": self.settings.mode,
                 "schemaVersion": "1.0",
                 "workflowVersion": request.workflowVersion,
+                "resumePolicyVersion": request.resumePolicyVersion or "1.0",
                 "procedure": p,
                 "phase": "preparing",
                 "revision": 0,
@@ -316,6 +317,8 @@ class Service:
             return 201, s
 
         payload = request.model_dump()
+        if request.resumePolicyVersion is None:
+            payload.pop("resumePolicyVersion")
         if request.workflowVersion == "1.0":
             # Preserve fingerprints saved before workflowVersion existed.
             payload.pop("workflowVersion")
@@ -374,7 +377,7 @@ class Service:
             try:
                 engine.apply_command(
                     s,
-                    request.command.model_dump(),
+                    request.command.model_dump(mode="json"),
                     self.clock,
                     request.requestId,
                     lambda: self._read(db),
@@ -426,6 +429,7 @@ class Service:
                 elif not result["success"]:
                     # Preserve the last committed cursor; an unconfirmed actuator result cannot
                     # commit measurement completion or terminal state.
+                    resumption.preserve_confirmation(before, s)
                     s = before
                     s["actuator"] = result
                     issue = {
@@ -439,11 +443,14 @@ class Service:
             self.db.put(db, "session", identifier, s)
             return (status, {**error.body(request.requestId), "session": s}) if error else (200, s)
 
+        payload = request.model_dump(mode="json")
+        if payload["command"].get("confirmation", "absent") is None:
+            payload["command"].pop("confirmation")
         status, body, replay = self.mutate(
             actor,
             request.requestId,
             f"session.command:{identifier}",
-            request.model_dump(),
+            payload,
             operation,
         )
         if not replay and status == 200 and body.get("pendingJob"):

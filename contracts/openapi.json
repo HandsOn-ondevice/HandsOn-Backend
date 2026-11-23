@@ -2247,6 +2247,9 @@
                 "$ref": "#/components/schemas/SimpleCommand"
               },
               {
+                "$ref": "#/components/schemas/ResumeCommand"
+              },
+              {
                 "$ref": "#/components/schemas/SampleCommand"
               },
               {
@@ -2283,7 +2286,7 @@
                 "requestRecoveryRemeasurement": "#/components/schemas/RemeasureCommand",
                 "requestVoiceClarification": "#/components/schemas/ClarifyCommand",
                 "resolveVoiceClarification": "#/components/schemas/ResolveCommand",
-                "resume": "#/components/schemas/SimpleCommand",
+                "resume": "#/components/schemas/ResumeCommand",
                 "setCleanupCheck": "#/components/schemas/CleanupCheckCommand",
                 "setPreparationCheck": "#/components/schemas/PreparationCheck",
                 "startDeviceCheck": "#/components/schemas/SimpleCommand",
@@ -2402,6 +2405,21 @@
             ],
             "title": "Workflowversion",
             "default": "1.0"
+          },
+          "resumePolicyVersion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "1.0",
+                  "2.0"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resumepolicyversion"
           },
           "procedureId": {
             "type": "string",
@@ -2814,6 +2832,98 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HoldContext": {
+        "properties": {
+          "holdId": {
+            "type": "string",
+            "title": "Holdid"
+          },
+          "reasonCode": {
+            "type": "string",
+            "title": "Reasoncode"
+          },
+          "heldAt": {
+            "type": "string",
+            "title": "Heldat"
+          },
+          "bootId": {
+            "type": "string",
+            "title": "Bootid"
+          },
+          "cursorId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursorid"
+          },
+          "allowedCommands": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "resume",
+                "requestRecovery",
+                "cancel"
+              ]
+            },
+            "type": "array",
+            "title": "Allowedcommands"
+          },
+          "nextSampleCommand": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "requestExecutionSample",
+                  "requestRecoveryRemeasurement"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextsamplecommand"
+          },
+          "requiresConfirmation": {
+            "type": "boolean",
+            "title": "Requiresconfirmation"
+          },
+          "confirmationValidityMs": {
+            "type": "integer",
+            "title": "Confirmationvalidityms"
+          },
+          "resolvedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolvedat"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "holdId",
+          "reasonCode",
+          "heldAt",
+          "bootId",
+          "cursorId",
+          "allowedCommands",
+          "nextSampleCommand",
+          "requiresConfirmation",
+          "confirmationValidityMs",
+          "resolvedAt"
+        ],
+        "title": "HoldContext"
+      },
       "PreparationCheck": {
         "properties": {
           "type": {
@@ -3041,6 +3151,16 @@
             "minLength": 1,
             "pattern": "^[A-Za-z0-9_.:-]+$",
             "title": "Blockedattemptid"
+          },
+          "confirmation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResumeConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -3115,6 +3235,146 @@
           "choice"
         ],
         "title": "ResolveCommand"
+      },
+      "ResumeCheck": {
+        "properties": {
+          "checkId": {
+            "type": "string",
+            "title": "Checkid"
+          },
+          "holdId": {
+            "type": "string",
+            "title": "Holdid"
+          },
+          "cursorId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursorid"
+          },
+          "checkedAt": {
+            "type": "string",
+            "title": "Checkedat"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "confirmationEvidenceId": {
+            "type": "string",
+            "title": "Confirmationevidenceid"
+          },
+          "report": {
+            "$ref": "#/components/schemas/DeviceReport"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "checkId",
+          "holdId",
+          "cursorId",
+          "checkedAt",
+          "status",
+          "confirmationEvidenceId",
+          "report",
+          "issue"
+        ],
+        "title": "ResumeCheck"
+      },
+      "ResumeCommand": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "resume",
+            "title": "Type"
+          },
+          "confirmation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResumeConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "ResumeCommand"
+      },
+      "ResumeConfirmation": {
+        "properties": {
+          "holdId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Holdid"
+          },
+          "cursorId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursorid"
+          },
+          "conditionsConfirmed": {
+            "type": "boolean",
+            "title": "Conditionsconfirmed"
+          },
+          "installationConfirmed": {
+            "type": "boolean",
+            "title": "Installationconfirmed"
+          },
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Confirmedat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "holdId",
+          "cursorId",
+          "conditionsConfirmed",
+          "installationConfirmed",
+          "confirmedAt"
+        ],
+        "title": "ResumeConfirmation"
       },
       "ReviewRequest": {
         "properties": {
@@ -3300,6 +3560,32 @@
             "title": "Workflowversion",
             "default": "1.0"
           },
+          "resumePolicyVersion": {
+            "type": "string",
+            "enum": [
+              "1.0",
+              "2.0"
+            ],
+            "title": "Resumepolicyversion",
+            "default": "1.0"
+          },
+          "hold": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HoldContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resumeChecks": {
+            "items": {
+              "$ref": "#/components/schemas/ResumeCheck"
+            },
+            "type": "array",
+            "title": "Resumechecks"
+          },
           "cleanup": {
             "anyOf": [
               {
@@ -3386,7 +3672,6 @@
               "startDeviceCheck",
               "startExecution",
               "pause",
-              "resume",
               "cancel"
             ],
             "title": "Type"

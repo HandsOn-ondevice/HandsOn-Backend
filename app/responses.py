@@ -1,6 +1,6 @@
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Output(BaseModel):
@@ -97,6 +97,30 @@ class Submission(Output):
     sessionId: str | None = None
 
 
+class HoldContext(Output):
+    holdId: str
+    reasonCode: str
+    heldAt: str
+    bootId: str
+    cursorId: str | None
+    allowedCommands: list[Literal["resume", "requestRecovery", "cancel"]]
+    nextSampleCommand: Literal["requestExecutionSample", "requestRecoveryRemeasurement"] | None
+    requiresConfirmation: bool
+    confirmationValidityMs: int
+    resolvedAt: str | None
+
+
+class ResumeCheck(Output):
+    checkId: str
+    holdId: str
+    cursorId: str | None
+    checkedAt: str
+    status: Literal["passed", "failed"]
+    confirmationEvidenceId: str
+    report: DeviceReport
+    issue: dict[str, Any] | None
+
+
 class Session(Output):
     sessionId: str
     operatorId: str
@@ -126,6 +150,9 @@ class Session(Output):
     pendingJob: dict[str, Any] | None
     holdReason: dict[str, Any] | None
     workflowVersion: Literal["1.0", "2.0"] = "1.0"
+    resumePolicyVersion: Literal["1.0", "2.0"] = "1.0"
+    hold: HoldContext | None = None
+    resumeChecks: list[ResumeCheck] = Field(default_factory=list)
     cleanup: CleanupState | None = None
     submission: Submission | None = None
     measurementCompletedAt: str | None = None

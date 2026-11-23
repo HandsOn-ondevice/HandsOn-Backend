@@ -301,7 +301,7 @@ def test_legacy_create_request_fingerprint_survives_upgrade(client):
     # Existing databases fingerprint the creation payload without workflowVersion.
     svc = client.app.state.service
     request = CreateSession(requestId="pre-upgrade-replay")
-    payload = request.model_dump(exclude={"workflowVersion"})
+    payload = request.model_dump(exclude={"workflowVersion", "resumePolicyVersion"})
     snapshot = flow.get()
     svc.mutate(
         "operator-01", request.requestId, "session.create", payload, lambda db: (201, snapshot)
