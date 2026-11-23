@@ -43,3 +43,22 @@ health.components.sensor는 마지막 읽기 결과입니다. 시작 직후 hard
 hardwareVerified=false는 실제 LED 관찰 결과를 API에 저장하는 기능이 없어 유지되는 호환 필드입니다. hardwareVerification=manual-verification-not-tracked-by-api가 이 한계를 명시합니다. 하드웨어 모드가 꺼졌다는 뜻은 아닙니다.
 
 과거 기록은 현재 서버 모드로 재분류하지 않습니다. 과거 결과의 출처는 해당 세션·reading에서 확인합니다. 승인 절차의 dataOrigin=simulation은 초기 모의 템플릿 출처로 세션 측정값 출처와 별개입니다. 기존 버전에서 잘못 고정된 상위 simulation 표기를 일괄 수정하지 않습니다.
+
+## 웹 인증·CORS 오류 구분
+
+프론트 웹 `http://localhost:8081`은 기본 허용 출처입니다. 사설망 사전 요청 헤더가 있는 경우에도 명시된 출처에서만 보드 접근을 허용합니다. 허용하지 않은 출처·헤더·메서드는 계속 거절합니다. 브라우저 자체의 로컬 네트워크 접근 권한도 별개입니다.
+
+- GET 401: Authorization 헤더가 없거나 토큰이 다릅니다. 연구생에는 `Bearer demo-operator-token`, 숙련자에는 `Bearer demo-expert-token`을 사용합니다(서버 토큰을 바꾼 경우 설정값 사용).
+- 역할 선택만으로 서버 인증되지 않습니다. 각 요청에 헤더를 추가합니다. 연구생·숙련자 전용 API에 다른 역할 토큰을 쓰면 403입니다.
+- OPTIONS 400: 응답 본문의 Disallowed CORS origin / headers / method / private-network를 확인합니다. 요청자 IP만으로 Origin을 판단하지 않습니다.
+- Swagger의 개별 API Try it out에서 authorization 필드에 `Bearer ...` 전체를 입력합니다.
+
+```sh
+curl -i -X OPTIONS http://192.168.1.2:8080/api/v1/work-profiles \
+  -H 'Origin: http://localhost:8081' \
+  -H 'Access-Control-Request-Method: GET' \
+  -H 'Access-Control-Request-Headers: authorization,content-type' \
+  -H 'Access-Control-Request-Private-Network: true'
+```
+
+새 코드 적용 후 200과 Access-Control-Allow-Private-Network: true가 예상됩니다. 코드·브랜치가 같아도 서버를 재시작하지 않으면 이전 설정으로 동작합니다.
