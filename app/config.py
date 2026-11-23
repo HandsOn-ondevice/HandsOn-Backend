@@ -19,6 +19,8 @@ class Settings:
     max_upload_bytes: int = 25 * 1024 * 1024
     agent_url: str = ""
     agent_token_file: str = ""
+    stt_url: str = ""
+    stt_token_file: str = ""
 
     def __post_init__(self):
         if self.mode not in {"simulation", "hardware"}:
@@ -77,4 +79,6 @@ class Settings:
             ),
             agent_url=os.getenv("HANDSON_AGENT_URL", ""),
             agent_token_file=os.getenv("HANDSON_AGENT_TOKEN_FILE", ""),
+            stt_url=os.getenv("HANDSON_STT_URL", ""),
+            stt_token_file=os.getenv("HANDSON_STT_TOKEN_FILE", ""),
         )

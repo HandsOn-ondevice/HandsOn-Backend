@@ -1,15 +1,19 @@
 import asyncio
 import hashlib
+import threading
 from copy import deepcopy
 from pathlib import Path
 
 from app import engine
 from app.adapters import (
     AgentIntents,
+    BoardStt,
     Clock,
     HardwareDevice,
     SimulatedDevice,
     SimulatedIntents,
+    SttRejected,
+    SttUnavailable,
     uid,
 )
 from app.catalog import LEGACY_POLICY, POLICY, PROFILE, procedure
@@ -39,6 +43,15 @@ class Service:
             self.intents = AgentIntents(
                 settings.agent_url, token_file.read_text(encoding="utf-8").strip(), self.intents
             )
+        self.stt = None
+        # (actor, requestId) -> Event for transcriptions running now; a duplicate waits for it.
+        self._stt_lock = threading.Lock()
+        self._stt_running = {}
+        if settings.stt_url:
+            token_file = Path(settings.stt_token_file) if settings.stt_token_file else None
+            if token_file is None or not token_file.is_file():
+                raise ValueError("HANDSON_STT_URL needs a readable HANDSON_STT_TOKEN_FILE")
+            self.stt = BoardStt(settings.stt_url, token_file.read_text(encoding="utf-8").strip())
         self.db = Database(settings.data_dir / "handson.db")
         self.tasks = set()
         self.job_error = None
@@ -588,6 +601,9 @@ class Service:
         )
 
     def transcribe(self, actor, request):
+        if self.stt is not None:
+            return self._transcribe_on_board(actor, request)
+
         def operation(db):
             self._get(db, "recording", request.recordingId)
             fixture = self.db.get(db, "fixtureTranscript", request.recordingId)
@@ -612,6 +628,82 @@ class Service:
         return self.mutate(
             actor, request.requestId, "transcription.create", request.model_dump(), operation
         )
+
+    def _transcribe_on_board(self, actor, request):
+        """Run board STT once per request ID, even when the same request arrives twice at once."""
+        key = (actor, request.requestId)
+        while True:
+            with self._stt_lock:
+                running = self._stt_running.get(key)
+                if running is None:
+                    done = self._stt_running[key] = threading.Event()
+            if running is None:
+                break
+            # The same request is being transcribed: wait, then reuse its stored outcome.
+            if not running.wait(self.stt.timeout + 5):
+                raise DomainError(
+                    "STT_IN_PROGRESS",
+                    "같은 전사 요청을 처리하고 있습니다. 잠시 뒤 다시 확인하세요.",
+                    409,
+                )
+        try:
+            return self._transcribe_once(actor, request)
+        finally:
+            with self._stt_lock:
+                self._stt_running.pop(key, None)
+            done.set()
+
+    def _transcribe_once(self, actor, request):
+        scope, payload = "transcription.create", request.model_dump()
+        with self.db.transaction() as db:
+            replay = db.execute(
+                "SELECT 1 FROM requests WHERE actor=? AND id=?", (actor, request.requestId)
+            ).fetchone()
+            if not replay:
+                metadata = self._get(db, "recording", request.recordingId)
+                row = db.execute(
+                    "SELECT content FROM audio_blobs WHERE id=?", (request.recordingId,)
+                ).fetchone()
+                if not row:
+                    raise DomainError("NOT_FOUND", "원본 녹음이 없습니다.", 404)
+        if replay:
+            # Same request ID: return (or reject) the stored outcome without running STT again.
+            return self.mutate(actor, request.requestId, scope, payload, lambda db: (500, {}))
+        # STT runs outside any DB transaction so other requests are not blocked meanwhile.
+        try:
+            heard, rejected = self.stt.transcribe(row[0], metadata["mimeType"]), None
+        except SttRejected as exc:
+            heard, rejected = None, exc
+        except SttUnavailable as exc:
+            # Not stored: the same request ID can be retried once the board STT answers.
+            raise DomainError(
+                "STT_UNAVAILABLE",
+                "보드 음성 인식을 사용할 수 없습니다. 잠시 뒤 다시 요청하세요.",
+                503,
+            ) from exc
+
+        def operation(db):
+            self._get(db, "recording", request.recordingId)
+            if rejected is not None:
+                raise DomainError(
+                    rejected.code, rejected.message or "변환할 수 없는 녹음입니다.", rejected.status
+                )
+            result = {
+                "id": uid("transcription"),
+                "recordingId": request.recordingId,
+                "status": "completed",
+                "text": heard["text"].strip(),
+                "dataOrigin": "onDeviceStt",
+                "provider": self.stt.name,
+                "model": heard.get("model"),
+                "durationSec": heard.get("durationSec"),
+                "segments": heard.get("segments", []),
+                "completedAt": self.clock.iso(),
+            }
+            self.db.put(db, "transcription", result["id"], result)
+            return 201, result
+
+        return self.mutate(actor, request.requestId, scope, payload, operation)
 
     def review(self, actor, identifier, request):
         def operation(db):

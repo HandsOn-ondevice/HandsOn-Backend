@@ -497,3 +497,76 @@ class AgentIntents:
         result = self.fallback.interpret(text)
         result["agentFallback"] = reason
         return result
+
+
+class SttUnavailable(Exception):
+    """The board STT service could not answer; the same request may be retried."""
+
+
+class SttRejected(Exception):
+    """The board STT service refused this audio (format, length, no speech)."""
+
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+class BoardStt:
+    """Board speech-to-text service on the same board (HandsOn-AI agent_service/stt_service.py).
+
+    Sends the stored recording bytes to 127.0.0.1 and returns the transcript. The MAUM.AI course
+    models (silero VAD + SenseVoice) run there; this API never sees model internals.
+    """
+
+    name = "board-sensevoice"
+
+    def __init__(self, url, token, timeout=100.0):
+        if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
+            raise ValueError("HANDSON_STT_URL must be a loopback http URL on this board")
+        if not token:
+            raise ValueError("HANDSON_STT_TOKEN_FILE must contain the STT token")
+        self.url = url.rstrip("/") + "/v1/stt/transcribe"
+        self.token = token
+        self.timeout = timeout
+
+    def transcribe(self, content, mime_type):
+        request = urllib.request.Request(
+            self.url,
+            data=content,
+            headers={"Content-Type": mime_type, "Authorization": "Bearer " + self.token},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                result = json.load(response)
+        except urllib.error.HTTPError as exc:
+            try:
+                error = json.load(exc).get("error") or {}
+            except (ValueError, AttributeError):
+                error = {}
+            if exc.code in {400, 413, 415, 422} and error.get("code"):
+                raise SttRejected(exc.code, error["code"], error.get("message", "")) from exc
+            raise SttUnavailable(error.get("code") or f"HTTP {exc.code}") from exc
+        except (OSError, ValueError) as exc:
+            raise SttUnavailable(type(exc).__name__) from exc
+        return checked_stt_reply(result)
+
+
+def checked_stt_reply(result):
+    """Validate the STT reply shape; anything unexpected means the service is unusable (503)."""
+    if not isinstance(result, dict):
+        raise SttUnavailable("STT reply is not an object")
+    text = result.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise SttUnavailable("STT reply has no transcript text")
+    segments = result.get("segments", [])
+    if not isinstance(segments, list) or not all(isinstance(s, dict) for s in segments):
+        raise SttUnavailable("STT segments have the wrong type")
+    duration = result.get("durationSec")
+    if duration is not None and (
+        isinstance(duration, bool) or not isinstance(duration, int | float)
+    ):
+        raise SttUnavailable("STT durationSec has the wrong type")
+    if result.get("model") is not None and not isinstance(result["model"], str):
+        raise SttUnavailable("STT model has the wrong type")
+    return result
