@@ -2630,6 +2630,26 @@
             "const": "kit-lab",
             "title": "Environmentid",
             "default": "kit-lab"
+          },
+          "materials": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Materials"
+          },
+          "precautions": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Precautions"
           }
         },
         "additionalProperties": false,
@@ -2673,17 +2693,41 @@
             "title": "Pendingitems"
           },
           "execution": {
-            "$ref": "#/components/schemas/ExecutionPolicy"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "materials": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Materials"
+          },
+          "precautions": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Precautions"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "requestId",
-          "expectedRevision",
-          "steps",
-          "pendingItems",
-          "execution"
+          "expectedRevision"
         ],
         "title": "DraftPatch"
       },
