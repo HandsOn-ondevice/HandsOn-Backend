@@ -118,3 +118,60 @@ def test_board_tts_must_stay_on_this_board(tmp_path, clock):
     settings = Settings(data_dir=tmp_path, tts_url="http://127.0.0.1:8768")
     with pytest.raises(ValueError), TestClient(create_app(settings, clock=clock)):
         pass
+
+
+def wav_bytes(frames=160, width=2, rate=16000, declared=None):
+    import io
+    import wave
+
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(width)
+        w.setframerate(rate)
+        w.writeframes(b"\x00" * width * frames)
+    data = bytearray(out.getvalue())
+    if declared is not None:  # claim more audio than the file holds
+        data[40:44] = (declared * width).to_bytes(4, "little")
+    return bytes(data)
+
+
+@pytest.mark.parametrize(
+    "status,content_type,reply",
+    [
+        (503, "application/json", {"error": "unavailable"}),
+        (400, "application/json", {"error": "unavailable"}),
+        (400, "application/json", {"error": ["EMPTY_TEXT"]}),
+        (400, "application/json", {"error": {"code": 400, "message": "x"}}),
+        (400, "application/json", ["not", "an", "object"]),
+        (400, "text/plain", b"not json"),
+    ],
+)
+def test_malformed_tts_error_body_is_503_not_500(tts_client, status, content_type, reply):
+    Tts.status, Tts.content_type, Tts.reply = status, content_type, reply
+    response = say(tts_client)
+    assert response.status_code == 503, response.text
+    assert response.json()["error"]["code"] == "TTS_UNAVAILABLE"
+
+
+@pytest.mark.parametrize(
+    "audio",
+    [
+        b"RIFF\x04\x00\x00\x00WAVE",  # 12-byte header only
+        wav_bytes(frames=0),  # valid header, no audio
+        wav_bytes(frames=160, declared=16000),  # truncated data
+        wav_bytes(width=1),  # 8-bit PCM
+        wav_bytes(rate=96000),  # outside the board TTS range
+    ],
+)
+def test_broken_wav_is_503_not_200(tts_client, audio):
+    Tts.reply = audio
+    response = say(tts_client)
+    assert response.status_code == 503, response.text
+    assert response.json()["error"]["code"] == "TTS_UNAVAILABLE"
+
+
+def test_complete_wav_still_passes(tts_client):
+    Tts.reply = wav_bytes(frames=22050, rate=22050)
+    response = say(tts_client)
+    assert response.status_code == 200 and response.content == Tts.reply
