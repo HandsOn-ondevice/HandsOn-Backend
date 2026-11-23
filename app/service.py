@@ -187,8 +187,12 @@ class Service:
                 "storage": "ready",
                 "sensor": self.sensor_status(config),
                 "led": config["led"],
-                "intent": "simulated:simulation-rules-v1",
-                "stt": "not_connected",
+                "intent": (
+                    "onDeviceAgent"
+                    if isinstance(self.intents, AgentIntents)
+                    else "simulated:simulation-rules-v1"
+                ),
+                "stt": "onDeviceStt" if self.stt is not None else "not_connected",
                 "tts": "not_connected",
                 "audio": "not_connected",
                 "jobs": "error" if self.job_error else "ready",

@@ -135,6 +135,7 @@ Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으
 - 모드가 다른 과거 세션을 실행하려 하면 `409 EXECUTION_MODE_MISMATCH`입니다. 원래 모드에서 이어가거나 취소하고 새 세션을 만듭니다. 정리를 위한 pause/cancel은 허용합니다.
 - 센서는 `distance-01`의 distance(cm), `light-01`의 lightRaw(adc)·voltage(V)입니다. 조도는 lux가 아닙니다.
 - health의 `components.sensor`는 마지막 읽기 기준이며 `lastSensorCheckAt`과 함께 확인합니다. hardware:not_checked / hardware:ready / hardware:error를 사용합니다. health 자체는 센서를 읽지 않으며 ready는 시연 조건 판정 결과가 아닙니다.
+- health의 `components.intent`는 Agent 어댑터가 초기화되면 `onDeviceAgent`, 그 외에는 `simulated:simulation-rules-v1`입니다. `components.stt`는 STT 어댑터가 초기화되면 `onDeviceStt`, 그 외에는 `not_connected`입니다. 두 값은 설정된 처리 경로를 표시하며 서비스의 현재 응답 성공을 보장하지 않습니다. health 조회는 Agent·STT에 네트워크 요청을 보내지 않습니다.
 - `hardwareVerified=false`는 실물 관찰을 자동 기록하지 않는 호환 필드입니다. `hardwareVerification=manual-verification-not-tracked-by-api`와 수동 검증 기록을 함께 봅니다.
 - 실제 장치가 연결돼도 음성·STT·초안 fixture는 simulation입니다. 초기 승인 절차의 simulation 표시는 템플릿 출처이며 측정값 출처와 별개입니다.
 
