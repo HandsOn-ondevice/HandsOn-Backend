@@ -13,7 +13,6 @@ from app.adapters import (
     BoardStt,
     BoardTts,
     Clock,
-    DraftUnavailable,
     HardwareDevice,
     SimulatedDevice,
     SimulatedIntents,
@@ -21,7 +20,11 @@ from app.adapters import (
     SttUnavailable,
     uid,
 )
+from app.adapters import (
+    DraftUnavailable as AgentDraftUnavailable,
+)
 from app.catalog import LEGACY_POLICY, POLICY, PROFILE, procedure
+from app.draft_generator import BoardDrafts, DraftUnavailable
 from app.errors import DomainError
 from app.models import CURRENT_KIT_VERSION, ExecutionPolicy, SimulationConfig
 from app.storage import Database, encode
@@ -62,6 +65,16 @@ class Service:
                 raise ValueError("HANDSON_STT_URL needs a readable HANDSON_STT_TOKEN_FILE")
             self.stt = BoardStt(settings.stt_url, token_file.read_text(encoding="utf-8").strip())
         self.tts = None
+        self.drafts = None
+        self._draft_lock = threading.Lock()
+        self._draft_running = {}
+        if settings.draft_url:
+            token_file = Path(settings.draft_token_file) if settings.draft_token_file else None
+            if token_file is None or not token_file.is_file():
+                raise ValueError("HANDSON_DRAFT_URL needs a readable HANDSON_DRAFT_TOKEN_FILE")
+            self.drafts = BoardDrafts(
+                settings.draft_url, token_file.read_text(encoding="utf-8").strip()
+            )
         if settings.tts_url:
             token_file = Path(settings.tts_token_file) if settings.tts_token_file else None
             if token_file is None or not token_file.is_file():
@@ -237,6 +250,9 @@ class Service:
                 ),
                 "stt": "onDeviceStt" if self.stt is not None else "not_connected",
                 "tts": "onDeviceTts" if self.tts is not None else "not_connected",
+                "draft": "onDeviceDraft"
+                if self.drafts is not None
+                else "rules:explicit-transcript-rules-v1",
                 "audio": "not_connected",
                 "jobs": "error" if self.job_error else "ready",
             },
@@ -598,13 +614,72 @@ class Service:
             self._led(db, False)
 
     def draft_create(self, actor, request):
+        with self.db.transaction() as db:
+            replay = db.execute(
+                "SELECT 1 FROM requests WHERE actor=? AND id=?", (actor, request.requestId)
+            ).fetchone()
+        if replay:
+            return self.mutate(
+                actor,
+                request.requestId,
+                "draft.create",
+                draft_content.payload(request),
+                lambda db: (500, {}),
+            )
+        if request.generationMode == "ai" and self.drafts is None:
+            raise DomainError(
+                "DRAFT_NOT_CONNECTED", "절차 초안 생성 AI가 연결되지 않았습니다.", 503
+            )
+        if self.drafts is not None and request.generationMode != "rules":
+            return self._draft_on_board(actor, request)
+        return self._save_draft(actor, request)
+
+    def _draft_on_board(self, actor, request):
+        key = (actor, request.requestId)
+        while True:
+            with self._draft_lock:
+                running = self._draft_running.get(key)
+                if running is None:
+                    done = self._draft_running[key] = threading.Event()
+            if running is None:
+                break
+            if not running.wait(self.drafts.timeout + 5):
+                raise DomainError("DRAFT_IN_PROGRESS", "같은 초안 생성 요청을 처리 중입니다.", 409)
+        try:
+            with self.db.transaction() as db:
+                replay = db.execute("SELECT 1 FROM requests WHERE actor=? AND id=?", key).fetchone()
+                if not replay and request.recordingId:
+                    self._get(db, "recording", request.recordingId)
+            if replay:
+                return self.mutate(
+                    actor,
+                    request.requestId,
+                    "draft.create",
+                    draft_content.payload(request),
+                    lambda db: (500, {}),
+                )
+            try:
+                generated = self.drafts.generate(request)
+            except DraftUnavailable as exc:
+                raise DomainError(
+                    "DRAFT_UNAVAILABLE",
+                    "절차 초안 생성 AI를 사용할 수 없습니다. 다시 요청하세요.",
+                    503,
+                ) from exc
+            return self._save_draft(actor, request, generated)
+        finally:
+            with self._draft_lock:
+                self._draft_running.pop(key, None)
+            done.set()
+
+    def _save_draft(self, actor, request, generated=None):
         structure = None
-        if self.draft_ai is not None:
+        if generated is None and request.generationMode != "rules" and self.draft_ai is not None:
             try:
                 structure = self.draft_ai.structure(request.confirmedText)
                 if structure["execution"] is not None:
                     structure["execution"] = ExecutionPolicy(**structure["execution"]).model_dump()
-            except (DraftUnavailable, ValidationError):
+            except (AgentDraftUnavailable, ValidationError):
                 structure = None  # keep the review-only template below
 
         def operation(db):
@@ -642,6 +717,7 @@ class Service:
                 "stepExtraction": {"method": "review-template", "source": "backend"},
                 "dataOrigin": "simulation",
                 "generator": "transcript-rules-v1",
+                "generation": {"mode": "rules", "modelCalled": False},
                 "savedAt": self.clock.iso(),
                 "createdBy": actor,
             }
@@ -655,6 +731,26 @@ class Service:
                     ],
                     stepExtraction={"method": structure["method"], "source": "onDeviceAgent"},
                 )
+            if generated is not None:
+                draft.update(
+                    steps=[{**step.model_dump(), "needsReview": True} for step in generated.steps],
+                    pendingItems=list(
+                        dict.fromkeys([*draft["pendingItems"], *generated.pendingItems])
+                    ),
+                    execution=generated.execution.model_dump() if generated.execution else None,
+                    dataOrigin="onDeviceDraft",
+                    generator=self.drafts.name,
+                    generation={
+                        "mode": "ai",
+                        "modelCalled": True,
+                        "modelVersion": generated.modelVersion,
+                    },
+                )
+                for field in ("materials", "precautions"):
+                    if field not in request.model_fields_set:
+                        draft[field] = list(getattr(generated, field))
+                        draft["contentExtraction"]["sources"][field] = "model"
+                draft["contentExtraction"]["method"] = "board-procedure-generator"
             self.db.put(db, "draft", identifier, draft)
             return 201, draft
 
@@ -723,6 +819,9 @@ class Service:
                 equipment=deepcopy(draft.get("materials", [])),
                 precautions=deepcopy(draft.get("precautions", [])),
                 generator=draft.get("generator", "simulation-template-v1"),
+                generation=deepcopy(
+                    draft.get("generation", {"mode": "rules", "modelCalled": False})
+                ),
             )
             self.db.put(db, "procedure", f"{identifier}@{version}", p)
             return 201, p

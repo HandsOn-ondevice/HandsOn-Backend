@@ -1560,10 +1560,12 @@
           "200": {
             "description": "Spoken guidance (WAV)",
             "content": {
-              "application/json": {
-                "schema": {}
-              },
-              "audio/wav": {}
+              "audio/wav": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
             }
           },
           "422": {
@@ -2650,6 +2652,16 @@
             "type": "array",
             "maxItems": 50,
             "title": "Precautions"
+          },
+          "generationMode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "rules",
+              "ai"
+            ],
+            "title": "Generationmode",
+            "default": "auto"
           }
         },
         "additionalProperties": false,

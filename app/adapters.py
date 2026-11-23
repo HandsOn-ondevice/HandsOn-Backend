@@ -6,9 +6,12 @@ import urllib.error
 import urllib.request
 import wave
 from datetime import UTC, datetime, timedelta
+from math import isfinite
 from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
+
+from app.board_http import endpoint, open_board
 
 
 def uid(prefix):
@@ -351,6 +354,7 @@ class SimulatedIntents:
 # workflowCommand type -> (the only agent kind allowed to carry it, intent here).
 # Any other pairing, e.g. kind "no_op" with completeExecutionStep, drops the command.
 AGENT_COMMANDS = {
+    "startExecution": ("proposal", "startExecution"),
     "completeExecutionStep": ("proposal", "completeExecutionStep"),
     "requestExecutionSample": ("proposal", "requestExecutionSample"),
     "requestVoiceClarification": ("clarification", "clarification"),
@@ -438,11 +442,9 @@ class AgentIntents:
     name = "handson-agent"
 
     def __init__(self, url, token, fallback=None, timeout=15.0):
-        if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
-            raise ValueError("HANDSON_AGENT_URL must be a loopback http URL on this board")
         if not token:
             raise ValueError("HANDSON_AGENT_TOKEN_FILE must contain the agent token")
-        self.url = url.rstrip("/") + "/v1/agent/interpret"
+        self.url = endpoint(url, "/v1/agent/interpret")
         self.token = token
         self.fallback = fallback or SimulatedIntents()
         self.timeout = timeout
@@ -460,19 +462,26 @@ class AgentIntents:
             headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.token},
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            return checked_agent_reply(json.load(response))
+        with open_board(request, timeout=self.timeout) as response:
+            result = checked_agent_reply(json.load(response))
+        for key, expected in (
+            ("sessionId", session["sessionId"]),
+            ("expectedRevision", session["revision"]),
+        ):
+            if key in result and result[key] != expected:
+                raise ValueError("agent reply belongs to another session or revision")
+        return result
 
     def interpret(self, text, session=None):
         if session is None:
             return self._fallback(text, "no_session")
         try:
-            return self._answer(text, self._call(text, session))
+            return self._answer(text, self._call(text, session), session)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             # Transport, shape and mapping problems all fall back; voice never blocks work.
             return self._fallback(text, type(exc).__name__)
 
-    def _answer(self, text, result):
+    def _answer(self, text, result, session):
         source = (result.get("interpretation") or {}).get("source") or "unknown"
         intent = agent_intent(result)
         message = result.get("message") or "명령이 명확하지 않아 실행하지 않았습니다."
@@ -488,6 +497,14 @@ class AgentIntents:
             "message": message,
             "speechText": message,
             "agent": {
+                "clarificationRequested": (
+                    result["kind"] == "clarification"
+                    and (result.get("workflowCommand") or {}).get("type")
+                    == "requestVoiceClarification"
+                    and bool((session.get("execution") or {}).get("cursor"))
+                    and (result.get("workflowCommand") or {}).get("cursorId")
+                    == session["execution"]["cursor"]["cursorId"]
+                ),
                 "kind": result.get("kind"),
                 "source": source,
                 "modelCalled": bool((result.get("interpretation") or {}).get("modelCalled")),
@@ -542,11 +559,9 @@ class BoardStt:
     name = "board-sensevoice"
 
     def __init__(self, url, token, timeout=100.0):
-        if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
-            raise ValueError("HANDSON_STT_URL must be a loopback http URL on this board")
         if not token:
             raise ValueError("HANDSON_STT_TOKEN_FILE must contain the STT token")
-        self.url = url.rstrip("/") + "/v1/stt/transcribe"
+        self.url = endpoint(url, "/v1/stt/transcribe")
         self.token = token
         self.timeout = timeout
 
@@ -558,7 +573,7 @@ class BoardStt:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with open_board(request, timeout=self.timeout) as response:
                 result = json.load(response)
         except urllib.error.HTTPError as exc:
             code, message = service_error(exc)
@@ -582,7 +597,10 @@ def checked_stt_reply(result):
         raise SttUnavailable("STT segments have the wrong type")
     duration = result.get("durationSec")
     if duration is not None and (
-        isinstance(duration, bool) or not isinstance(duration, int | float)
+        isinstance(duration, bool)
+        or not isinstance(duration, int | float)
+        or not isfinite(duration)
+        or duration < 0
     ):
         raise SttUnavailable("STT durationSec has the wrong type")
     if result.get("model") is not None and not isinstance(result["model"], str):
@@ -612,11 +630,9 @@ class BoardTts:
     name = "board-vits-ko"
 
     def __init__(self, url, token, timeout=30.0):
-        if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
-            raise ValueError("HANDSON_TTS_URL must be a loopback http URL on this board")
         if not token:
             raise ValueError("HANDSON_TTS_TOKEN_FILE must contain the TTS token")
-        self.url = url.rstrip("/") + "/v1/tts/synthesize"
+        self.url = endpoint(url, "/v1/tts/synthesize")
         self.token = token
         self.timeout = timeout
 
@@ -628,7 +644,7 @@ class BoardTts:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with open_board(request, timeout=self.timeout) as response:
                 audio = response.read()
                 kind = response.headers.get("Content-Type", "")
         except urllib.error.HTTPError as exc:
