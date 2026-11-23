@@ -26,9 +26,12 @@ class AdjustableClock(Clock):
 
 
 class Flow:
-    def __init__(self, client):
+    def __init__(self, client, procedure_version=None):
         self.client = client
-        response = client.post("/api/v1/sessions", headers=OP, json={"requestId": self.key()})
+        payload = {"requestId": self.key()}
+        if procedure_version is not None:
+            payload["procedureVersion"] = procedure_version
+        response = client.post("/api/v1/sessions", headers=OP, json=payload)
         assert response.status_code == 201, response.text
         self.id = response.json()["sessionId"]
 

@@ -1,6 +1,6 @@
 # 앱·장치 연동 계약 v1
 
-Base URL: `http://<서버 LAN IP>:8080/api/v1`. 모든 데이터는 현재 `simulation`입니다. `/docs`에서 요청 스키마를 확인할 수 있습니다. 이 문서는 backend 저장소 기준이며 프론트엔드에 실제 Repository를 주입하는 작업은 아직 하지 않았습니다.
+Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulation`(기본값) 또는 `hardware`이며 `/system/health`에서 확인합니다. `/docs`에서 요청 스키마를 확인할 수 있습니다. 이 문서는 backend 저장소 기준이며 프론트엔드에 실제 Repository를 주입하는 작업은 아직 하지 않았습니다.
 
 ## 프론트엔드에서 연결할 경계
 
@@ -8,7 +8,7 @@ Base URL: `http://<서버 LAN IP>:8080/api/v1`. 모든 데이터는 현재 `simu
 |---|---|
 | 환경 선택 | `GET /environments` |
 | 연구생·숙련자 홈 | `GET /home/student`, `GET /home/expert` |
-| 승인 절차 | `GET /procedures`, `GET /procedures/{id}?version=1.0.0` |
+| 승인 절차 | `GET /procedures`, `GET /procedures/{id}?version=1.1.0` |
 | 세션 생성 | `POST /sessions` |
 | 세션 조회 | `GET /sessions/{id}` |
 | 세션 명령 | `POST /sessions/{id}/commands` |
@@ -42,7 +42,7 @@ Base URL: `http://<서버 LAN IP>:8080/api/v1`. 모든 데이터는 현재 `simu
   "requestId": "create-session-001",
   "operatorId": "operator-01",
   "procedureId": "kit-distance",
-  "procedureVersion": "1.0.0",
+  "procedureVersion": "1.1.0",
   "workProfileId": "kit-distance-v1"
 }
 ```
@@ -123,3 +123,18 @@ Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으
 녹음은 `/recordings`로 multipart `file`을 올립니다. 파일 ID·sha256을 저장하고 원본은 인증된 `/recordings/{id}/audio`로 받습니다. STT는 미연결입니다. 개발 시험을 하려면 숙련자 권한으로 `/simulation/transcripts`에 `{requestId, recordingId, text}`를 등록하고, `/transcriptions`에 `{requestId, recordingId}`를 요청합니다. 결과는 fixture 텍스트이며 실제 인식으로 표시하지 않습니다.
 
 초안 생성은 `{requestId,title,confirmedText,recordingId?}`를 받습니다. 모의 초안은 입력 설명을 보존하고 needsReview·pendingItems를 남깁니다. 검토 PATCH에서 단계 검토와 실행 기준을 입력하고 pendingItems를 비운 뒤 승인합니다. 승인할 때마다 새 불변 버전이 생기며 진행 중 세션에는 기존 버전이 유지됩니다. 결과 재측정 요청 검토도 기존 완료 세션을 다시 열거나 과거 측정을 지우지 않습니다. 필요하면 새 세션을 만듭니다.
+
+## 하드웨어 모드와 출처
+
+- `/system/health`, `/devices`, `/environments`, `/work-profiles`, 새 세션은 실제 설정한 모드를 표시합니다.
+- 새 세션의 이벤트·근거·측정 보고서와 JSON/CSV 결과는 해당 기록의 출처를 유지합니다. 현재 서버 모드로 과거 기록을 재분류하지 않습니다.
+- hardware의 `/simulation` POST는 `409 SIMULATION_DISABLED`입니다. GET의 `enabled=false`로 비활성 상태를 알립니다.
+- 모드가 다른 과거 세션을 실행하려 하면 `409 EXECUTION_MODE_MISMATCH`입니다. 원래 모드에서 이어가거나 취소하고 새 세션을 만듭니다. 정리를 위한 pause/cancel은 허용합니다.
+- 센서는 `distance-01`의 distance(cm), `light-01`의 lightRaw(adc)·voltage(V)입니다. 조도는 lux가 아닙니다.
+- health의 `components.sensor`는 마지막 읽기 기준이며 `lastSensorCheckAt`과 함께 확인합니다. hardware:not_checked / hardware:ready / hardware:error를 사용합니다. health 자체는 센서를 읽지 않으며 ready는 시연 조건 판정 결과가 아닙니다.
+- `hardwareVerified=false`는 실물 관찰을 자동 기록하지 않는 호환 필드입니다. `hardwareVerification=manual-verification-not-tracked-by-api`와 수동 검증 기록을 함께 봅니다.
+- 실제 장치가 연결돼도 음성·STT·초안 fixture는 simulation입니다. 초기 승인 절차의 simulation 표시는 템플릿 출처이며 측정값 출처와 별개입니다.
+
+설치·권한은 `deployment.md`, 팀 전달 요약은 `hardware-handoff.md`를 참고하세요.
+
+신규 기본 거리 절차는 `kit-distance@1.1.0`, 측정 유효시간은 `staleAfterMs=30000`입니다. 기존 `1.0.0`과 생성된 세션의 5초 기준은 유지합니다. 새 세션에서 새 승인 버전을 선택해야 하며 AI HTTP 타임아웃은 별도입니다. `measurement-freshness.md`를 참고하세요.
