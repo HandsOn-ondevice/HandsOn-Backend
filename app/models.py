@@ -1,6 +1,14 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    model_validator,
+)
 
 Id = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")]
 Text = Annotated[str, Field(min_length=1, max_length=10000)]
@@ -15,6 +23,7 @@ class Model(BaseModel):
 class CreateSession(Model):
     requestId: Id
     workflowVersion: Literal["1.0", "2.0"] = "1.0"
+    resumePolicyVersion: Literal["1.0", "2.0"] | None = None
     procedureId: Id = "kit-distance"
     procedureVersion: Id = CURRENT_KIT_VERSION
     workProfileId: Literal["kit-distance-v1"] = "kit-distance-v1"
@@ -28,9 +37,20 @@ class PreparationCheck(Model):
 
 
 class SimpleCommand(Model):
-    type: Literal[
-        "completePreparation", "startDeviceCheck", "startExecution", "pause", "resume", "cancel"
-    ]
+    type: Literal["completePreparation", "startDeviceCheck", "startExecution", "pause", "cancel"]
+
+
+class ResumeConfirmation(Model):
+    holdId: Id
+    cursorId: Id | None
+    conditionsConfirmed: StrictBool
+    installationConfirmed: StrictBool
+    confirmedAt: AwareDatetime
+
+
+class ResumeCommand(Model):
+    type: Literal["resume"]
+    confirmation: ResumeConfirmation | None = None
 
 
 class SampleCommand(Model):
@@ -58,6 +78,7 @@ class RecoveryCommand(Model):
     type: Literal["requestRecovery"]
     cursorId: Id
     blockedAttemptId: Id
+    confirmation: ResumeConfirmation | None = None
 
 
 class RemeasureCommand(Model):
@@ -88,6 +109,7 @@ Command = Annotated[
     | CleanupCommand
     | CleanupCheckCommand
     | SimpleCommand
+    | ResumeCommand
     | SampleCommand
     | CompleteCommand
     | RecoveryCommand

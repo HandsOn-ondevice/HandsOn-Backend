@@ -149,3 +149,7 @@ Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으
 ## API-10 정리·제출 (workflowVersion 2.0)
 
 세션 생성에 `workflowVersion:"2.0"`을 명시하면 마지막 회차에서 `awaitingCleanup`으로 전환하고, `requestCleanup`·`setCleanupCheck`·`submitResult`로 정리 근거를 저장한 뒤 제출 시 결과를 공개합니다. `readyToSubmit`은 필수 확인 완료 상태입니다. 생략 시 기존 1.0 흐름을 유지합니다. 명령·응답·공개 조건·멱등성·복귀 계약은 [cleanup-submission.md](cleanup-submission.md)를 참고하세요.
+
+## API-09 일시정지·재개 (resumePolicyVersion 2.0)
+
+세션 생성에 `resumePolicyVersion:"2.0"`을 명시하면 resume·requestRecovery에서 현재 holdId·cursorId와 연결된 작업자 confirmation을 검증·기록합니다. resume는 요청 안에서 센서를 재점검하며, 실패 시도가 없는 자동 보류에서도 사용할 수 있습니다. 생략은 기존 1.0입니다. workflowVersion과 독립적으로 선택하며 자세한 경로·확인·오류·멱등성은 [pause-resume.md](pause-resume.md)를 참고하세요.

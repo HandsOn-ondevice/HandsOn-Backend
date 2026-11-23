@@ -16,6 +16,16 @@ export interface BackendSession {
   revision: number;
   phase: Phase;
   workflowVersion?: '1.0' | '2.0';
+  resumePolicyVersion?: '1.0' | '2.0';
+  hold?: {
+    holdId: string;
+    cursorId: string | null;
+    allowedCommands: Array<'resume' | 'requestRecovery' | 'cancel'>;
+    nextSampleCommand: 'requestExecutionSample' | 'requestRecoveryRemeasurement' | null;
+    requiresConfirmation: boolean;
+    confirmationValidityMs: number;
+    [key: string]: unknown;
+  } | null;
   resultId?: string | null;
   submittedAt?: string | null;
   submission?: {
@@ -42,14 +52,23 @@ export interface BackendSession {
   [key: string]: unknown;
 }
 
+export interface ResumeConfirmation {
+  holdId: string;
+  cursorId: string | null;
+  conditionsConfirmed: boolean;
+  installationConfirmed: boolean;
+  confirmedAt: string;
+}
+
 export type Command =
   | { type: 'setPreparationCheck'; checkId: 'materials' | 'device' | 'powerOff' | 'wiring' | 'distance'; checked: boolean }
-  | { type: 'completePreparation' | 'startDeviceCheck' | 'startExecution' | 'pause' | 'resume' | 'cancel' }
+  | { type: 'completePreparation' | 'startDeviceCheck' | 'startExecution' | 'pause' | 'cancel' }
+  | { type: 'resume'; confirmation?: ResumeConfirmation }
   | { type: 'requestExecutionSample'; cursorId: string }
   | { type: 'completeExecutionStep'; cursorId: string; sampleAttemptId: string }
   | { type: 'requestCleanup' | 'submitResult' }
   | { type: 'setCleanupCheck'; checkId: 'powerOff' | 'cables' | 'storage'; checked: true }
-  | { type: 'requestRecovery'; cursorId: string; blockedAttemptId: string }
+  | { type: 'requestRecovery'; cursorId: string; blockedAttemptId: string; confirmation?: ResumeConfirmation }
   | { type: 'requestRecoveryRemeasurement'; cursorId: string; recoveryId: string }
   | { type: 'requestVoiceClarification'; cursorId: string; utterance: string }
   | { type: 'dismissVoiceClarification'; commandId: string }
@@ -97,12 +116,14 @@ export class HandsOnApi {
   createSession(input: {
     requestId: string;
     workflowVersion?: '1.0' | '2.0';
+    resumePolicyVersion?: '1.0' | '2.0';
     operatorId: 'operator-01';
     procedure: { procedureId: string; version: string };
   }): Promise<BackendSession> {
     return this.request('/sessions', 'POST', {
       requestId: input.requestId, operatorId: input.operatorId,
       ...(input.workflowVersion ? { workflowVersion: input.workflowVersion } : {}),
+      ...(input.resumePolicyVersion ? { resumePolicyVersion: input.resumePolicyVersion } : {}),
       procedureId: input.procedure.procedureId, procedureVersion: input.procedure.version,
       workProfileId: 'kit-distance-v1',
     });
