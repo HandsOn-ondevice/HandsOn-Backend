@@ -56,7 +56,7 @@ def create_app(settings=None, clock=None, device=None):
         title="HandsOn Edge API",
         version="0.1.0",
         lifespan=lifespan,
-        description="모의 센서 기반 로컬 백엔드. 실제 하드웨어·마음AI 미연결.",
+        description="오렌지파이 센서·LED와 simulation을 지원하는 로컬 백엔드. 마음AI 미연결.",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -151,18 +151,20 @@ def create_app(settings=None, clock=None, device=None):
         return svc.health()
 
     @app.get("/api/v1/work-profiles", tags=["catalog"])
-    def profiles(_=Depends(actor)):
-        return [PROFILE]
+    def profiles(_=Depends(actor), svc=Depends(service)):
+        return [{**PROFILE, "dataOrigin": svc.device.origin}]
 
     @app.get("/api/v1/environments", tags=["catalog"])
-    def environments(_=Depends(actor)):
+    def environments(_=Depends(actor), svc=Depends(service)):
         return [
             {
                 "id": "kit-lab",
                 "name": "지급 키트 실습실",
                 "workType": "거리 확인",
-                "deviceName": "Orange Pi (모델 미확인)",
-                "dataOrigin": "simulation",
+                "deviceName": "Orange Pi 5 Plus"
+                if svc.settings.mode == "hardware"
+                else "Orange Pi (simulation)",
+                "dataOrigin": svc.device.origin,
             }
         ]
 
@@ -222,14 +224,18 @@ def create_app(settings=None, clock=None, device=None):
         return {
             "gatewayId": "orange-pi-01",
             "targetDeviceId": "kit-circuit-01",
-            "hardwareModel": None,
-            "dataOrigin": "simulation",
+            "hardwareModel": "Orange Pi 5 Plus" if svc.settings.mode == "hardware" else None,
+            "dataOrigin": svc.device.origin,
             "health": svc.health(),
         }
 
     @app.get("/api/v1/simulation", tags=["simulation"])
     def simulation_get(_=Depends(expert), svc=Depends(service)):
-        return {**svc.get("system", "simulation"), "dataOrigin": "simulation"}
+        return {
+            **svc.get("system", "simulation"),
+            "dataOrigin": "simulation",
+            "enabled": svc.settings.mode == "simulation",
+        }
 
     @app.post("/api/v1/simulation", tags=["simulation"])
     def simulation_set(body: ConfigureSimulation, identity=Depends(expert), svc=Depends(service)):
@@ -335,7 +341,7 @@ def create_app(settings=None, clock=None, device=None):
                     r.get("unit"),
                     r.get("observedAt"),
                     a.get("confirmedAt"),
-                    "simulation",
+                    r.get("dataOrigin", s.get("dataOrigin", "simulation")),
                     a.get("issue", {}).get("code"),
                 ]
                 writer.writerow(
@@ -362,7 +368,7 @@ def create_app(settings=None, clock=None, device=None):
             "session": s,
             "completedCycles": svc.count(s),
             "totalCycles": svc.total(s),
-            "dataOrigin": "simulation",
+            "dataOrigin": s.get("dataOrigin", "simulation"),
         }
 
     @app.post("/api/v1/results/{identifier}/reviews", tags=["results"])

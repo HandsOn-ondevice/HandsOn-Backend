@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "HandsOn Edge API",
-    "description": "모의 센서 기반 로컬 백엔드. 실제 하드웨어·마음AI 미연결.",
+    "description": "오렌지파이 센서·LED와 simulation을 지원하는 로컬 백엔드. 마음AI 미연결.",
     "version": "0.1.0"
   },
   "paths": {

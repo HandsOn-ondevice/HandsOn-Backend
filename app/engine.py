@@ -18,7 +18,7 @@ def event(session, clock, event_type, request_id, **fields):
         "requestId": request_id,
         "occurredAt": clock.iso(),
         "source": "api",
-        "dataOrigin": "simulation",
+        "dataOrigin": session.get("dataOrigin", "simulation"),
         "ruleVersion": "kit-rules-1.0.0",
         **fields,
     }
@@ -35,7 +35,7 @@ def evidence(session, clock, action, kind, **fields):
         "action": action,
         "recordedAt": clock.iso(),
         "source": "api",
-        "dataOrigin": "simulation",
+        "dataOrigin": session.get("dataOrigin", "simulation"),
         **fields,
     }
     session["evidence"].append(item)
@@ -414,7 +414,7 @@ def apply_command(session, command, clock, request_id, diagnostics):
             "utterance": command["utterance"],
             "createdAt": clock.iso(),
             "source": "api",
-            "dataOrigin": "simulation",
+            "dataOrigin": session.get("dataOrigin", "simulation"),
             "sampleAttemptId": old["attemptId"] if old else None,
         }
         event(session, clock, "voiceClarificationRequested", request_id)
@@ -550,7 +550,7 @@ def finish_job(session, clock, diagnostics):
                 "attemptId": attempt["attemptId"],
                 "cursorId": attempt["cursor"]["cursorId"],
                 "source": "api",
-                "dataOrigin": "simulation",
+                "dataOrigin": session.get("dataOrigin", "simulation"),
                 "stability": "stable",
                 "diagnostics": report,
             },

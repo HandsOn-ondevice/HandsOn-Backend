@@ -136,12 +136,12 @@ class HardwareDevice:
     def __init__(self):
         handson_dir = Path(__file__).resolve().parents[2]
 
-        self.ultrasonic_bin = handson_dir / "hardware" / "tests" / "ultrasonic_once"
+        self.ultrasonic_bin = Path("/usr/local/libexec/handson/ultrasonic_once")
         self.ldr_script = handson_dir / "hardware" / "tests" / "ldr_once.py"
 
     def _read_distance(self):
         result = subprocess.run(
-            [str(self.ultrasonic_bin)],
+            ["/usr/bin/sudo", "-n", str(self.ultrasonic_bin)],
             capture_output=True,
             text=True,
             timeout=2,
