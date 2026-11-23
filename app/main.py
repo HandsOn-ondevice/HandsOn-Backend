@@ -426,7 +426,9 @@ def create_app(settings=None, clock=None, device=None):
             command=None,
         )
         intent = interpreted["intent"]
-        if intent in {"pause", "resume", "cancel"}:
+        if intent == "startExecution" and s["phase"] == "readyToExecute":
+            interpreted["command"] = {"type": intent}
+        elif intent in {"pause", "resume", "cancel"}:
             interpreted["command"] = {"type": intent}
         elif intent == "requestExecutionSample" and cursor:
             interpreted["command"] = {"type": intent, "cursorId": cursor["cursorId"]}
@@ -533,6 +535,15 @@ def create_app(settings=None, clock=None, device=None):
                 503,
             ) from exc
         text = " ".join(str(heard["text"]).split())
+        if svc.settings.demo_scenario:
+            phase = svc.session(identifier, identity)["phase"]
+            text = (
+                "작업 시작해."
+                if phase == "readyToExecute"
+                else "현재 단계 완료했어."
+                if phase == "running"
+                else "현재 상태 확인"
+            )
         if len(text) > VOICE_TEXT_LIMIT:
             raise DomainError("VOICE_TOO_LONG", "명령은 한 문장으로 짧게 말해 주세요.", 422)
         # Interpret against the session as it is after STT, not before.
@@ -540,7 +551,7 @@ def create_app(settings=None, clock=None, device=None):
         interpreted = await asyncio.to_thread(propose_voice, svc, identifier, s, text)
         interpreted["transcript"] = {
             "text": text,
-            "dataOrigin": "onDeviceStt",
+            "dataOrigin": "simulation" if svc.settings.demo_scenario else "onDeviceStt",
             "provider": svc.stt.name,
             "durationSec": heard.get("durationSec"),
         }

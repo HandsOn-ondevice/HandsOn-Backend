@@ -29,8 +29,11 @@ class Settings:
     stt_token_file: str = ""
     tts_url: str = ""
     tts_token_file: str = ""
+    demo_scenario: str = ""
 
     def __post_init__(self):
+        if self.demo_scenario not in {"", "sensor-node-v1"}:
+            raise ValueError("Unknown demo scenario")
         if self.mode not in {"simulation", "hardware"}:
             raise ValueError("HANDSON_MODE must be simulation or hardware")
 
@@ -91,4 +94,5 @@ class Settings:
             stt_token_file=os.getenv("HANDSON_STT_TOKEN_FILE", ""),
             tts_url=os.getenv("HANDSON_TTS_URL", ""),
             tts_token_file=os.getenv("HANDSON_TTS_TOKEN_FILE", ""),
+            demo_scenario=os.getenv("HANDSON_DEMO_SCENARIO", ""),
         )

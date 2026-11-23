@@ -4,7 +4,7 @@ import threading
 from copy import deepcopy
 from pathlib import Path
 
-from app import cleanup, draft_content, engine, resumption
+from app import cleanup, draft_content, engine, resumption, scripted_demo
 from app.adapters import (
     AgentIntents,
     BoardStt,
@@ -29,15 +29,21 @@ class Service:
         self.clock = clock or Clock()
         if device is not None:
             self.device = device
+        elif settings.demo_scenario:
+            self.device = scripted_demo.DemoDevice(
+                HardwareDevice() if settings.mode == "hardware" else None
+            )
         elif settings.mode == "hardware":
             self.device = HardwareDevice()
         else:
             self.device = SimulatedDevice()
-        if self.device.origin != settings.mode:
+        if self.device.origin != settings.mode and not (
+            settings.demo_scenario and isinstance(self.device, scripted_demo.DemoDevice)
+        ):
             raise ValueError("Device origin must match HANDSON_MODE")
         self.last_report = None
         self.intents = SimulatedIntents()
-        if settings.agent_url:
+        if settings.agent_url and not settings.demo_scenario:
             token_file = Path(settings.agent_token_file) if settings.agent_token_file else None
             if token_file is None or not token_file.is_file():
                 raise ValueError("HANDSON_AGENT_URL needs a readable HANDSON_AGENT_TOKEN_FILE")
@@ -48,7 +54,7 @@ class Service:
         # (actor, requestId) -> Event for transcriptions running now; a duplicate waits for it.
         self._stt_lock = threading.Lock()
         self._stt_running = {}
-        if settings.stt_url:
+        if settings.stt_url and not settings.demo_scenario:
             token_file = Path(settings.stt_token_file) if settings.stt_token_file else None
             if token_file is None or not token_file.is_file():
                 raise ValueError("HANDSON_STT_URL needs a readable HANDSON_STT_TOKEN_FILE")
@@ -59,7 +65,13 @@ class Service:
             if token_file is None or not token_file.is_file():
                 raise ValueError("HANDSON_TTS_URL needs a readable HANDSON_TTS_TOKEN_FILE")
             self.tts = BoardTts(settings.tts_url, token_file.read_text(encoding="utf-8").strip())
-        self.db = Database(settings.data_dir / "handson.db")
+        if settings.demo_scenario:
+            self.intents = scripted_demo.DemoIntents()
+            self.stt = scripted_demo.DemoStt()
+        self.db = Database(
+            (settings.data_dir / "scripted-demo" if settings.demo_scenario else settings.data_dir)
+            / "handson.db"
+        )
         self.tasks = set()
         self.job_error = None
         with self.db.transaction() as db:
@@ -201,6 +213,7 @@ class Service:
             config = self._get(db, "system", "simulation")
         return {
             "api": "alive",
+            "demoScenario": self.settings.demo_scenario or None,
             "schemaVersion": "1.0",
             "executionMode": self.settings.mode,
             "dataOrigin": self.device.origin,
@@ -209,12 +222,18 @@ class Service:
                 "storage": "ready",
                 "sensor": self.sensor_status(config),
                 "led": config["led"],
-                "intent": (
+                "intent": "scripted-demo"
+                if self.settings.demo_scenario
+                else (
                     "onDeviceAgent"
                     if isinstance(self.intents, AgentIntents)
                     else "simulated:simulation-rules-v1"
                 ),
-                "stt": "onDeviceStt" if self.stt is not None else "not_connected",
+                "stt": "scripted-demo"
+                if self.settings.demo_scenario
+                else "onDeviceStt"
+                if self.stt is not None
+                else "not_connected",
                 "tts": "onDeviceTts" if self.tts is not None else "not_connected",
                 "audio": "not_connected",
                 "jobs": "error" if self.job_error else "ready",
@@ -614,6 +633,8 @@ class Service:
                 "savedAt": self.clock.iso(),
                 "createdBy": actor,
             }
+            if self.settings.demo_scenario:
+                draft.update(scripted_demo.draft())
             self.db.put(db, "draft", identifier, draft)
             return 201, draft
 
@@ -804,7 +825,7 @@ class Service:
                 "recordingId": request.recordingId,
                 "status": "completed",
                 "text": heard["text"].strip(),
-                "dataOrigin": "onDeviceStt",
+                "dataOrigin": "simulation" if self.settings.demo_scenario else "onDeviceStt",
                 "provider": self.stt.name,
                 "model": heard.get("model"),
                 "durationSec": heard.get("durationSec"),
