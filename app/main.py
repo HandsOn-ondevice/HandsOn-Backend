@@ -17,6 +17,7 @@ from pydantic import TypeAdapter, ValidationError
 from starlette.exceptions import HTTPException
 from starlette.websockets import WebSocketDisconnect
 
+from app import cleanup
 from app.adapters import SttRejected, SttUnavailable, uid
 from app.catalog import PROFILE
 from app.config import Settings
@@ -59,9 +60,9 @@ def create_app(settings=None, clock=None, device=None):
 
     app = FastAPI(
         title="HandsOn Edge API",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
-        description="오렌지파이 센서·LED와 simulation을 지원하는 로컬 백엔드. 마음AI 미연결.",
+        description="오렌지파이 센서·LED·보드 AI 연동 및 버전별 정리·제출 흐름을 지원하는 로컬 API.",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -260,7 +261,13 @@ def create_app(settings=None, clock=None, device=None):
     @app.get("/api/v1/sessions", tags=["sessions"], response_model=list[Session])
     def sessions(identity=Depends(actor), svc=Depends(service)):
         return [
-            s for s in svc.list("session") if identity == "expert-01" or s["operatorId"] == identity
+            s
+            for s in svc.list("session")
+            if (
+                identity == "expert-01"
+                and (s.get("workflowVersion", "1.0") == "1.0" or cleanup.published(s))
+            )
+            or s["operatorId"] == identity
         ]
 
     @app.get("/api/v1/sessions/{identifier}", tags=["sessions"], response_model=Session)
@@ -303,6 +310,7 @@ def create_app(settings=None, clock=None, device=None):
         identifier: str, format: str = "json", identity=Depends(actor), svc=Depends(service)
     ):
         s = svc.session(identifier, identity)
+        svc.authorize_result(s, identity)
         if format == "json":
             return Response(
                 json.dumps(s, ensure_ascii=False, allow_nan=False),
@@ -367,7 +375,8 @@ def create_app(settings=None, clock=None, device=None):
     @app.get("/api/v1/results/{identifier}", tags=["results"])
     def result(identifier: str, identity=Depends(actor), svc=Depends(service)):
         s = svc.session(identifier, identity)
-        if s["phase"] != "completed":
+        svc.authorize_result(s, identity)
+        if not cleanup.published(s) and s["phase"] not in cleanup.PHASES:
             raise DomainError("INVALID_STATE", "아직 완료된 결과가 아닙니다.")
         return {
             "id": identifier,
@@ -375,6 +384,9 @@ def create_app(settings=None, clock=None, device=None):
             "completedCycles": svc.count(s),
             "totalCycles": svc.total(s),
             "dataOrigin": s.get("dataOrigin", "simulation"),
+            "publicationStatus": "submitted" if cleanup.published(s) else "preview",
+            "resultId": identifier,
+            "submittedAt": s.get("submittedAt"),
         }
 
     @app.post("/api/v1/results/{identifier}/reviews", tags=["results"])
