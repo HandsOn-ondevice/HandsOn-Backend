@@ -2507,6 +2507,13 @@
             "minimum": 0.0,
             "title": "Distancemaxcm"
           },
+          "lightMinRaw": {
+            "type": "integer",
+            "maximum": 4095.0,
+            "minimum": 0.0,
+            "title": "Lightminraw",
+            "default": 1500
+          },
           "settlingSeconds": {
             "type": "number",
             "maximum": 30.0,
