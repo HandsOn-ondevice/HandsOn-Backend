@@ -4,7 +4,7 @@ import threading
 from copy import deepcopy
 from pathlib import Path
 
-from app import cleanup, engine, resumption
+from app import cleanup, draft_content, engine, resumption
 from app.adapters import (
     AgentIntents,
     BoardStt,
@@ -602,12 +602,15 @@ class Service:
                         "needsReview": True,
                     }
                 ],
-                "materials": [],
-                "precautions": [],
-                "pendingItems": ["단계를 검토하세요.", "거리·반복·안정화 기준을 지정하세요."],
+                **draft_content.content(request),
+                "pendingItems": [
+                    "단계를 검토하세요.",
+                    "거리·반복·안정화 기준을 지정하세요.",
+                    "준비물·주의사항과 원문 인식 오류를 검토하세요.",
+                ],
                 "execution": None,
                 "dataOrigin": "simulation",
-                "generator": "simulation-template-v1",
+                "generator": "transcript-rules-v1",
                 "savedAt": self.clock.iso(),
                 "createdBy": actor,
             }
@@ -615,7 +618,7 @@ class Service:
             return 201, draft
 
         return self.mutate(
-            actor, request.requestId, "draft.create", request.model_dump(), operation
+            actor, request.requestId, "draft.create", draft_content.payload(request), operation
         )
 
     def draft_patch(self, actor, identifier, request):
@@ -624,17 +627,31 @@ class Service:
             if draft["revision"] != request.expectedRevision:
                 raise DomainError("REVISION_CONFLICT", "최신 초안을 다시 조회하세요.")
             draft.update(
-                steps=[s.model_dump() for s in request.steps],
-                pendingItems=request.pendingItems,
-                execution=request.execution.model_dump(),
                 revision=draft["revision"] + 1,
                 savedAt=self.clock.iso(),
             )
+            if "steps" in request.model_fields_set:
+                draft["steps"] = [s.model_dump() for s in request.steps]
+            if "pendingItems" in request.model_fields_set:
+                draft["pendingItems"] = request.pendingItems
+            if "execution" in request.model_fields_set:
+                draft["execution"] = request.execution.model_dump()
+            for field in ("materials", "precautions"):
+                if field in request.model_fields_set:
+                    draft[field] = list(getattr(request, field))
+                    extraction = draft.setdefault("contentExtraction", {})
+                    extraction.setdefault("sources", {})[field] = "edited"
+                    if field == "materials":
+                        extraction["ambiguousMaterials"] = False
             self.db.put(db, "draft", identifier, draft)
             return 200, draft
 
         return self.mutate(
-            actor, request.requestId, f"draft.patch:{identifier}", request.model_dump(), operation
+            actor,
+            request.requestId,
+            f"draft.patch:{identifier}",
+            draft_content.payload(request),
+            operation,
         )
 
     def approve(self, actor, identifier, request):
@@ -661,6 +678,10 @@ class Service:
                 approvedAt=self.clock.iso(),
                 approvalReason=request.reason,
                 draftRevision=draft["revision"],
+                materials=deepcopy(draft.get("materials", [])),
+                equipment=deepcopy(draft.get("materials", [])),
+                precautions=deepcopy(draft.get("precautions", [])),
+                generator=draft.get("generator", "simulation-template-v1"),
             )
             self.db.put(db, "procedure", f"{identifier}@{version}", p)
             return 201, p

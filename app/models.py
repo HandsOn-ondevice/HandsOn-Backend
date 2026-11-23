@@ -14,6 +14,8 @@ Id = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:
 Text = Annotated[str, Field(min_length=1, max_length=10000)]
 CheckId = Literal["materials", "device", "powerOff", "wiring", "distance", "communication"]
 CURRENT_KIT_VERSION = "1.1.0"
+DraftItem = Annotated[str, Field(min_length=1, max_length=500)]
+DraftItems = Annotated[list[DraftItem], Field(max_length=50)]
 
 
 class Model(BaseModel):
@@ -179,6 +181,8 @@ class DraftCreate(Model):
     confirmedText: Text
     recordingId: Id | None = None
     environmentId: Literal["kit-lab"] = "kit-lab"
+    materials: DraftItems = Field(default_factory=list)
+    precautions: DraftItems = Field(default_factory=list)
 
 
 class DraftStep(Model):
@@ -191,12 +195,22 @@ class DraftStep(Model):
 class DraftPatch(Model):
     requestId: Id
     expectedRevision: Annotated[StrictInt, Field(ge=0)]
-    steps: Annotated[list[DraftStep], Field(min_length=1, max_length=50)]
-    pendingItems: Annotated[list[str], Field(max_length=50)]
-    execution: ExecutionPolicy
+    steps: Annotated[list[DraftStep], Field(min_length=1, max_length=50)] = Field(
+        default_factory=list
+    )
+    pendingItems: Annotated[list[str], Field(max_length=50)] = Field(default_factory=list)
+    execution: ExecutionPolicy | None = None
+    materials: DraftItems = Field(default_factory=list)
+    precautions: DraftItems = Field(default_factory=list)
 
     @model_validator(mode="after")
     def unique_steps(self):
+        if not self.model_fields_set.intersection(
+            {"steps", "pendingItems", "execution", "materials", "precautions"}
+        ):
+            raise ValueError("At least one draft field must be provided")
+        if "execution" in self.model_fields_set and self.execution is None:
+            raise ValueError("Execution cannot be null; omit it to keep the current policy")
         if len({s.id for s in self.steps}) != len(self.steps):
             raise ValueError("Step IDs must be unique")
         return self
