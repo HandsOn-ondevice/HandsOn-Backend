@@ -129,6 +129,62 @@ def test_agent_no_op_and_clarification_never_carry_a_command(agent_flow):
         assert result["command"] is None
 
 
+@pytest.mark.parametrize(
+    "kind,command",
+    [
+        ("no_op", complete_command),
+        ("blocked", complete_command),
+        ("clarification", complete_command),
+        ("information", lambda s: {"type": "requestExecutionSample", "cursorId": "x"}),
+        ("proposal", {"type": "requestVoiceClarification", "cursorId": "x"}),
+    ],
+)
+def test_agent_command_counts_only_under_its_kind(agent_flow, kind, command):
+    agent_flow.start()
+    agent_flow.sample()
+    Agent.reply = proposal(kind, command)
+    result = voice(agent_flow, "완료 처리하지 마")
+    assert result["intent"] == "clarification"
+    assert result["command"] is None
+    assert "agentFallback" not in result
+
+
+def bad(field, value):
+    def reply(body):
+        good = proposal("proposal", complete_command)(body)
+        if "." in field:
+            outer, inner = field.split(".")
+            good[outer] = {**(good[outer] or {}), inner: value}
+        else:
+            good[field] = value
+        return good
+
+    return reply
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        bad("workflowCommand", "completeExecutionStep"),
+        bad("workflowCommand", {"cursorId": "x"}),
+        bad("prediction", "command"),
+        bad("prediction.arguments", ["complete"]),
+        bad("interpretation", ["v2"]),
+        bad("choices", "repeatGuidance"),
+        bad("message", 3),
+        bad("kind", "approved"),
+        lambda body: ["not", "an", "object"],
+    ],
+)
+def test_malformed_agent_reply_falls_back_instead_of_failing(agent_flow, reply):
+    agent_flow.start()
+    agent_flow.sample()
+    Agent.reply = reply
+    result = voice(agent_flow, "완료했어")
+    assert result["agentFallback"] == "ValueError"
+    assert result["dataOrigin"] == "simulation"
+
+
 def test_agent_pause_maps_to_backend_pause(agent_flow):
     agent_flow.start()
     Agent.reply = proposal(

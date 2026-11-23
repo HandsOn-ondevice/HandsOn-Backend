@@ -346,11 +346,15 @@ class SimulatedIntents:
         }
 
 
+# workflowCommand type -> (the only agent kind allowed to carry it, intent here).
+# Any other pairing, e.g. kind "no_op" with completeExecutionStep, drops the command.
 AGENT_COMMANDS = {
-    "completeExecutionStep": "completeExecutionStep",
-    "requestExecutionSample": "requestExecutionSample",
-    "requestVoiceClarification": "clarification",
+    "completeExecutionStep": ("proposal", "completeExecutionStep"),
+    "requestExecutionSample": ("proposal", "requestExecutionSample"),
+    "requestVoiceClarification": ("clarification", "clarification"),
 }
+AGENT_KINDS = {"proposal", "clarification", "no_op", "blocked", "information", "unsupported"}
+AGENT_HOLD_KINDS = {"no_op", "blocked"}
 AGENT_SESSION_ACTIONS = {"pause": "pause", "resume": "resume"}
 AGENT_INFORMATION = {"repeat": "repeatGuidance"}
 # The agent's own message for these says "not in the app contract"; this API has them.
@@ -360,16 +364,52 @@ AGENT_SESSION_MESSAGES = {
 }
 
 
-def agent_intent(result):
-    """Map an on-device agent proposal to this API's voice intent vocabulary.
+def _optional(value, kind, field):
+    if value is not None and not isinstance(value, kind):
+        raise ValueError(f"agent field {field} has the wrong type")
+    return value
 
-    The agent's own proposal (workflowCommand) wins. Pause/resume, which the agent
-    reports as unsupported for the app contract, and read-only information requests
-    are taken from its parsed prediction. Anything else is a clarification.
+
+def checked_agent_reply(result):
+    """Validate the agent reply shape before any field is used; raise ValueError otherwise."""
+    if not isinstance(result, dict) or result.get("executionPerformed") is not False:
+        raise ValueError("agent reply is not a proposal-only answer")
+    if result.get("kind") == "recovery_required":
+        raise ValueError("agent model unavailable")
+    if result.get("kind") not in AGENT_KINDS:
+        raise ValueError("unknown agent kind")
+    _optional(result.get("message"), str, "message")
+    _optional(result.get("interpretation"), dict, "interpretation")
+    _optional(result.get("choices"), list, "choices")
+    command = _optional(result.get("workflowCommand"), dict, "workflowCommand")
+    if command is not None and not isinstance(command.get("type"), str):
+        raise ValueError("agent workflowCommand needs a string type")
+    prediction = _optional(result.get("prediction"), dict, "prediction")
+    if prediction is not None:
+        _optional(prediction.get("type"), str, "prediction.type")
+        _optional(prediction.get("function"), str, "prediction.function")
+        _optional(prediction.get("arguments"), dict, "prediction.arguments")
+        _optional((prediction.get("arguments") or {}).get("action"), str, "arguments.action")
+    interpretation = result.get("interpretation") or {}
+    _optional(interpretation.get("source"), str, "interpretation.source")
+    return result
+
+
+def agent_intent(result):
+    """Map a validated agent reply to this API's voice intent vocabulary.
+
+    The agent's kind decides first: hold answers (no_op, blocked) never become a command,
+    and a workflowCommand counts only under the kind that may carry it. Pause/resume, which
+    the agent reports as unsupported for the app contract, and read-only information
+    requests are taken from its parsed prediction. Anything else is a clarification.
     """
-    command = result.get("workflowCommand") or {}
-    if command:
-        return AGENT_COMMANDS.get(command.get("type"), "clarification")
+    kind = result["kind"]
+    if kind in AGENT_HOLD_KINDS:
+        return "clarification"
+    command = result.get("workflowCommand")
+    if command is not None:
+        allowed_kind, intent = AGENT_COMMANDS.get(command["type"], (None, "clarification"))
+        return intent if kind == allowed_kind else "clarification"
     prediction = result.get("prediction") or {}
     arguments = prediction.get("arguments") or {}
     if prediction.get("type") != "command":
@@ -419,21 +459,19 @@ class AgentIntents:
             method="POST",
         )
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            result = json.load(response)
-        if not isinstance(result, dict) or result.get("executionPerformed") is not False:
-            raise ValueError("agent reply is not a proposal-only answer")
-        if result.get("kind") == "recovery_required":
-            raise ValueError("agent model unavailable")
-        return result
+            return checked_agent_reply(json.load(response))
 
     def interpret(self, text, session=None):
         if session is None:
             return self._fallback(text, "no_session")
         try:
-            result = self._call(text, session)
-        except (OSError, ValueError, KeyError, urllib.error.URLError) as exc:
+            return self._answer(text, self._call(text, session))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            # Transport, shape and mapping problems all fall back; voice never blocks work.
             return self._fallback(text, type(exc).__name__)
-        source = (result.get("interpretation") or {}).get("source", "unknown")
+
+    def _answer(self, text, result):
+        source = (result.get("interpretation") or {}).get("source") or "unknown"
         intent = agent_intent(result)
         message = result.get("message") or "명령이 명확하지 않아 실행하지 않았습니다."
         if result.get("kind") == "unsupported" and intent in AGENT_SESSION_MESSAGES:
