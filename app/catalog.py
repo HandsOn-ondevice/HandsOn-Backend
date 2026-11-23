@@ -1,6 +1,6 @@
 from copy import deepcopy
 
-from app.models import ExecutionPolicy
+from app.models import CURRENT_KIT_VERSION, ExecutionPolicy
 
 POLICY = ExecutionPolicy(
     conditions=[{"id": "placement-20cm", "label": "거리 배치 확인", "repetitions": 3}],
@@ -9,6 +9,7 @@ POLICY = ExecutionPolicy(
     lightMinRaw=1500,
     settlingSeconds=0.2,
 ).model_dump()
+LEGACY_POLICY = {**deepcopy(POLICY), "staleAfterMs": 5000}
 
 PREPARATION = [
     {
@@ -54,7 +55,13 @@ DEVICE_CHECK = {
 }
 
 
-def procedure(identifier="kit-distance", version="1.0.0", title="키트 거리 확인 절차", policy=None):
+def procedure(
+    identifier="kit-distance",
+    version=CURRENT_KIT_VERSION,
+    title="키트 거리 확인 절차",
+    policy=None,
+    profile_version=CURRENT_KIT_VERSION,
+):
     policy = deepcopy(policy or POLICY)
     return {
         "procedureId": identifier,
@@ -71,7 +78,7 @@ def procedure(identifier="kit-distance", version="1.0.0", title="키트 거리 �
         "workProfileId": "kit-distance-v1",
         "preparation": deepcopy(PREPARATION),
         "deviceCheck": deepcopy(DEVICE_CHECK),
-        "execution": {**policy, "provenance": "approved", "profileVersion": "1.0.0"},
+        "execution": {**policy, "provenance": "approved", "profileVersion": profile_version},
         "dataOrigin": "simulation",
         "approvedBy": "seed-expert",
         "approvedAt": "2026-11-16T00:00:00Z",
@@ -97,7 +104,7 @@ def procedure(identifier="kit-distance", version="1.0.0", title="키트 거리 �
 
 PROFILE = {
     "id": "kit-distance-v1",
-    "profileVersion": "1.0.0",
+    "profileVersion": CURRENT_KIT_VERSION,
     "environmentId": "kit-lab",
     "name": "지급 키트 실습실",
     "workType": "거리 확인",

@@ -8,7 +8,7 @@ Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulat
 |---|---|
 | 환경 선택 | `GET /environments` |
 | 연구생·숙련자 홈 | `GET /home/student`, `GET /home/expert` |
-| 승인 절차 | `GET /procedures`, `GET /procedures/{id}?version=1.0.0` |
+| 승인 절차 | `GET /procedures`, `GET /procedures/{id}?version=1.1.0` |
 | 세션 생성 | `POST /sessions` |
 | 세션 조회 | `GET /sessions/{id}` |
 | 세션 명령 | `POST /sessions/{id}/commands` |
@@ -42,7 +42,7 @@ Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulat
   "requestId": "create-session-001",
   "operatorId": "operator-01",
   "procedureId": "kit-distance",
-  "procedureVersion": "1.0.0",
+  "procedureVersion": "1.1.0",
   "workProfileId": "kit-distance-v1"
 }
 ```
@@ -136,3 +136,5 @@ Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으
 - 실제 장치가 연결돼도 음성·STT·초안 fixture는 simulation입니다. 초기 승인 절차의 simulation 표시는 템플릿 출처이며 측정값 출처와 별개입니다.
 
 설치·권한은 `deployment.md`, 팀 전달 요약은 `hardware-handoff.md`를 참고하세요.
+
+신규 기본 거리 절차는 `kit-distance@1.1.0`, 측정 유효시간은 `staleAfterMs=30000`입니다. 기존 `1.0.0`과 생성된 세션의 5초 기준은 유지합니다. 새 세션에서 새 승인 버전을 선택해야 하며 AI HTTP 타임아웃은 별도입니다. `measurement-freshness.md`를 참고하세요.

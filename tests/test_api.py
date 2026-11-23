@@ -20,7 +20,7 @@ def test_catalog_health_and_auth(client):
     assert client.get("/api/v1/simulation", headers=OP).status_code == 403
     assert client.post("/api/v1/sessions", headers=EX, json={"requestId": "x"}).status_code == 403
     assert client.get("/api/v1/environments", headers=OP).json()[0]["id"] == "kit-lab"
-    assert client.get("/api/v1/procedures/kit-distance", headers=OP).json()["version"] == "1.0.0"
+    assert client.get("/api/v1/procedures/kit-distance", headers=OP).json()["version"] == "1.1.0"
     assert client.get("/api/v1/procedures?environmentId=unknown", headers=OP).status_code == 404
     assert (
         client.get("/api/v1/work-profiles", headers=OP).json()[0]["policyStatus"]

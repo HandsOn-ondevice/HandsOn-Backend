@@ -109,7 +109,7 @@ class LedCheck:
                     indent=2,
                 )
             )
-        procedure = self.call("GET", "/api/v1/procedures/kit-distance?version=1.0.0")
+        procedure = self.call("GET", "/api/v1/procedures/kit-distance")
         policy = procedure["execution"]
         low, high = policy["distanceMinCm"], policy["distanceMaxCm"]
         light_min = policy.get("lightMinRaw", 1500)
@@ -155,7 +155,7 @@ class LedCheck:
             {
                 "requestId": str(uuid4()),
                 "procedureId": "kit-distance",
-                "procedureVersion": "1.0.0",
+                "procedureVersion": procedure["version"],
             },
         )
         self.session_id = session["sessionId"]
