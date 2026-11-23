@@ -81,6 +81,17 @@ LED 검증은 새 세션에서 준비 확인→점검→시작(점등)→일시�
 
 `scripts/demo.py`는 simulation 전용입니다. hardware에서는 `/simulation` 설정 변경을 409로 차단합니다.
 
+## 보드 AI 음성 해석 (선택)
+
+`voice/interpret`에 같은 보드의 명령 해석 에이전트(HandsOn-AI `handson-agent.service`, `127.0.0.1:8767`)를 쓰려면 실행 명령에 두 환경변수를 더합니다. 에이전트가 꺼져 있거나 응답이 잘못되면 fixture 규칙으로 응답합니다.
+
+```sh
+HANDSON_MODE=hardware \
+HANDSON_AGENT_URL=http://127.0.0.1:8767 \
+HANDSON_AGENT_TOKEN_FILE=/home/orangepi/handson/HandsOn_OrangePi_Starter_20261113/hands_on_agent_service/runtime/app_token.txt \
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1
+```
+
 ## 보드 업데이트
 
 서버를 종료한 뒤 `git status --short --branch`, `git diff`로 보드의 수정 사항을 확인합니다. 이번 권한 설정 때 수동 수정한 `app/adapters.py`는 새 코드에 포함되므로 백업·stash로 보존한 다음 수정 브랜치를 체크아웃합니다. 다른 미커밋 변경이 있으면 담당자와 확인하여 함께 보존합니다. 강제 reset이나 DB 삭제는 필요하지 않습니다.

@@ -1,9 +1,17 @@
 import asyncio
 import hashlib
 from copy import deepcopy
+from pathlib import Path
 
 from app import engine
-from app.adapters import Clock, HardwareDevice, SimulatedDevice, SimulatedIntents, uid
+from app.adapters import (
+    AgentIntents,
+    Clock,
+    HardwareDevice,
+    SimulatedDevice,
+    SimulatedIntents,
+    uid,
+)
 from app.catalog import LEGACY_POLICY, POLICY, PROFILE, procedure
 from app.errors import DomainError
 from app.models import CURRENT_KIT_VERSION, SimulationConfig
@@ -24,6 +32,13 @@ class Service:
             raise ValueError("Device origin must match HANDSON_MODE")
         self.last_report = None
         self.intents = SimulatedIntents()
+        if settings.agent_url:
+            token_file = Path(settings.agent_token_file) if settings.agent_token_file else None
+            if token_file is None or not token_file.is_file():
+                raise ValueError("HANDSON_AGENT_URL needs a readable HANDSON_AGENT_TOKEN_FILE")
+            self.intents = AgentIntents(
+                settings.agent_url, token_file.read_text(encoding="utf-8").strip(), self.intents
+            )
         self.db = Database(settings.data_dir / "handson.db")
         self.tasks = set()
         self.job_error = None
