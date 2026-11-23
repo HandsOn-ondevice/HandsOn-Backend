@@ -549,6 +549,24 @@ class BoardStt:
             raise SttUnavailable(error.get("code") or f"HTTP {exc.code}") from exc
         except (OSError, ValueError) as exc:
             raise SttUnavailable(type(exc).__name__) from exc
-        if not isinstance(result, dict) or not str(result.get("text", "")).strip():
-            raise SttUnavailable("empty transcript")
-        return result
+        return checked_stt_reply(result)
+
+
+def checked_stt_reply(result):
+    """Validate the STT reply shape; anything unexpected means the service is unusable (503)."""
+    if not isinstance(result, dict):
+        raise SttUnavailable("STT reply is not an object")
+    text = result.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise SttUnavailable("STT reply has no transcript text")
+    segments = result.get("segments", [])
+    if not isinstance(segments, list) or not all(isinstance(s, dict) for s in segments):
+        raise SttUnavailable("STT segments have the wrong type")
+    duration = result.get("durationSec")
+    if duration is not None and (
+        isinstance(duration, bool) or not isinstance(duration, int | float)
+    ):
+        raise SttUnavailable("STT durationSec has the wrong type")
+    if result.get("model") is not None and not isinstance(result["model"], str):
+        raise SttUnavailable("STT model has the wrong type")
+    return result

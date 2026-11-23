@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import threading
 from copy import deepcopy
 from pathlib import Path
 
@@ -43,6 +44,9 @@ class Service:
                 settings.agent_url, token_file.read_text(encoding="utf-8").strip(), self.intents
             )
         self.stt = None
+        # (actor, requestId) -> Event for transcriptions running now; a duplicate waits for it.
+        self._stt_lock = threading.Lock()
+        self._stt_running = {}
         if settings.stt_url:
             token_file = Path(settings.stt_token_file) if settings.stt_token_file else None
             if token_file is None or not token_file.is_file():
@@ -626,6 +630,30 @@ class Service:
         )
 
     def _transcribe_on_board(self, actor, request):
+        """Run board STT once per request ID, even when the same request arrives twice at once."""
+        key = (actor, request.requestId)
+        while True:
+            with self._stt_lock:
+                running = self._stt_running.get(key)
+                if running is None:
+                    done = self._stt_running[key] = threading.Event()
+            if running is None:
+                break
+            # The same request is being transcribed: wait, then reuse its stored outcome.
+            if not running.wait(self.stt.timeout + 5):
+                raise DomainError(
+                    "STT_IN_PROGRESS",
+                    "같은 전사 요청을 처리하고 있습니다. 잠시 뒤 다시 확인하세요.",
+                    409,
+                )
+        try:
+            return self._transcribe_once(actor, request)
+        finally:
+            with self._stt_lock:
+                self._stt_running.pop(key, None)
+            done.set()
+
+    def _transcribe_once(self, actor, request):
         scope, payload = "transcription.create", request.model_dump()
         with self.db.transaction() as db:
             replay = db.execute(

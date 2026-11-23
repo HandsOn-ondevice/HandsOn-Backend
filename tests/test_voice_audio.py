@@ -94,6 +94,9 @@ def test_phone_voice_errors(voice_flow):
     Stt.status, Stt.reply = 503, {"error": {"code": "STT_BUSY", "message": "busy"}}
     busy = speak(voice_flow)
     assert (busy.status_code, busy.json()["error"]["code"]) == (503, "STT_UNAVAILABLE")
+    Stt.status, Stt.reply = 200, {**HEARD, "text": None}
+    broken = speak(voice_flow)
+    assert (broken.status_code, broken.json()["error"]["code"]) == (503, "STT_UNAVAILABLE")
     Stt.status, Stt.reply = 200, {**HEARD, "text": "가" * 201}
     assert speak(voice_flow).json()["error"]["code"] == "VOICE_TOO_LONG"
 

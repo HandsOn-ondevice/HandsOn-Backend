@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -18,6 +19,7 @@ class Stt(BaseHTTPRequestHandler):
     status = 200
     reply = {}
     received = []
+    delay = 0.0
 
     def log_message(self, *_args):
         pass
@@ -25,6 +27,7 @@ class Stt(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         Stt.received.append((self.headers.get("Authorization"), self.headers["Content-Type"], body))
+        time.sleep(Stt.delay)
         data = json.dumps(Stt.reply).encode()
         self.send_response(Stt.status)
         self.send_header("Content-Type", "application/json")
@@ -45,7 +48,7 @@ HEARD = {
 def stt():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Stt)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    Stt.status, Stt.reply, Stt.received = 200, HEARD, []
+    Stt.status, Stt.reply, Stt.received, Stt.delay = 200, HEARD, [], 0.0
     yield f"http://127.0.0.1:{server.server_address[1]}"
     server.shutdown()
     server.server_close()
@@ -148,3 +151,66 @@ def test_stt_url_needs_token_file(tmp_path, clock):
     settings = Settings(data_dir=tmp_path, stt_url="http://127.0.0.1:8768")
     with pytest.raises(ValueError), TestClient(create_app(settings, clock=clock)):
         pass
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {**HEARD, "text": None},
+        {**HEARD, "text": ""},
+        {**HEARD, "text": "   "},
+        {**HEARD, "text": 3},
+        {**HEARD, "segments": "구간"},
+        {**HEARD, "segments": ["구간"]},
+        {**HEARD, "durationSec": "4초"},
+        {**HEARD, "durationSec": True},
+        {**HEARD, "model": 1},
+        ["not", "an", "object"],
+    ],
+)
+def test_malformed_stt_reply_is_503_and_not_stored(stt_client, reply):
+    recording = upload(stt_client)
+    Stt.reply = reply
+    broken = transcribe(stt_client, recording, "stt-malformed")
+    assert broken.status_code == 503, broken.text
+    assert broken.json()["error"]["code"] == "STT_UNAVAILABLE"
+    Stt.reply = HEARD
+    fixed = transcribe(stt_client, recording, "stt-malformed")
+    assert fixed.status_code == 201 and fixed.json()["text"] == HEARD["text"]
+
+
+def test_same_request_at_the_same_time_runs_stt_once(stt_client):
+    recording = upload(stt_client)
+    Stt.delay = 0.5
+    results = []
+
+    def send():
+        results.append(transcribe(stt_client, recording, "stt-concurrent"))
+
+    threads = [threading.Thread(target=send) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert len(results) == 3
+    assert {r.status_code for r in results} == {201}
+    assert len({r.json()["id"] for r in results}) == 1
+    assert len(Stt.received) == 1
+
+
+def test_different_requests_at_the_same_time_each_run_stt(stt_client):
+    recording = upload(stt_client)
+    Stt.delay = 0.3
+    results = []
+    threads = [
+        threading.Thread(
+            target=lambda i=i: results.append(transcribe(stt_client, recording, f"stt-own-{i}"))
+        )
+        for i in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert {r.status_code for r in results} == {201}
+    assert len(Stt.received) == 2
