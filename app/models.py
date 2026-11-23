@@ -183,6 +183,7 @@ class DraftCreate(Model):
     environmentId: Literal["kit-lab"] = "kit-lab"
     materials: DraftItems = Field(default_factory=list)
     precautions: DraftItems = Field(default_factory=list)
+    generationMode: Literal["auto", "rules", "ai"] = "auto"
 
 
 class DraftStep(Model):

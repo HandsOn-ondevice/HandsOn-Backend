@@ -30,6 +30,8 @@ class Settings:
     tts_url: str = ""
     tts_token_file: str = ""
     demo_scenario: str = ""
+    draft_url: str = ""
+    draft_token_file: str = ""
 
     def __post_init__(self):
         if self.demo_scenario not in {"", "sensor-node-v1"}:
@@ -95,4 +97,6 @@ class Settings:
             tts_url=os.getenv("HANDSON_TTS_URL", ""),
             tts_token_file=os.getenv("HANDSON_TTS_TOKEN_FILE", ""),
             demo_scenario=os.getenv("HANDSON_DEMO_SCENARIO", ""),
+            draft_url=os.getenv("HANDSON_DRAFT_URL", ""),
+            draft_token_file=os.getenv("HANDSON_DRAFT_TOKEN_FILE", ""),
         )

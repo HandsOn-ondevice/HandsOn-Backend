@@ -179,14 +179,7 @@ def create_app(settings=None, clock=None, device=None):
     @app.get("/api/v1/procedures", tags=["procedures"], response_model=list[Procedure])
     def procedures(environmentId: str = "kit-lab", _=Depends(actor), svc=Depends(service)):
         environment(environmentId)
-        values = svc.list("procedure")
-        latest = {}
-        for p in values:
-            if p["procedureId"] not in latest or tuple(map(int, p["version"].split("."))) > tuple(
-                map(int, latest[p["procedureId"]]["version"].split("."))
-            ):
-                latest[p["procedureId"]] = p
-        return list(latest.values())
+        return svc.approved_procedures(environmentId)
 
     @app.get("/api/v1/procedures/drafts", tags=["procedures"])
     def drafts(_=Depends(expert), svc=Depends(service)):
@@ -430,8 +423,45 @@ def create_app(settings=None, clock=None, device=None):
             interpreted["command"] = {"type": intent}
         elif intent in {"pause", "resume", "cancel"}:
             interpreted["command"] = {"type": intent}
-        elif intent == "requestExecutionSample" and cursor:
-            interpreted["command"] = {"type": intent, "cursorId": cursor["cursorId"]}
+            if intent == "resume" and s.get("resumePolicyVersion") == "2.0":
+                interpreted["confirmationRequirements"] = s.get("hold")
+        elif (
+            intent in {"requestExecutionSample", "remeasure"} and cursor and s["phase"] == "running"
+        ):
+            execution = s["execution"]
+            if execution.get("needsRemeasurement"):
+                recovery = next(
+                    (
+                        r
+                        for r in reversed(execution["recoveries"])
+                        if r["status"] == "recovered"
+                        and r["cursor"]["cursorId"] == cursor["cursorId"]
+                    ),
+                    None,
+                )
+                if recovery:
+                    interpreted["command"] = {
+                        "type": "requestRecoveryRemeasurement",
+                        "cursorId": cursor["cursorId"],
+                        "recoveryId": recovery["recoveryId"],
+                    }
+            else:
+                interpreted["command"] = {
+                    "type": "requestExecutionSample",
+                    "cursorId": cursor["cursorId"],
+                }
+        elif (
+            intent == "clarification"
+            and cursor
+            and s["phase"] == "running"
+            and not s["execution"].get("pendingVoice")
+            and (interpreted.get("agent") or {}).get("clarificationRequested")
+        ):
+            interpreted["command"] = {
+                "type": "requestVoiceClarification",
+                "cursorId": cursor["cursorId"],
+                "utterance": text,
+            }
         elif intent == "completeExecutionStep" and cursor:
             from app.engine import latest_attempt
 
@@ -450,7 +480,13 @@ def create_app(settings=None, clock=None, device=None):
     @app.post(
         "/api/v1/speech",
         tags=["voice"],
-        responses={200: {"content": {"audio/wav": {}}, "description": "Spoken guidance (WAV)"}},
+        response_class=Response,
+        responses={
+            200: {
+                "content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}},
+                "description": "Spoken guidance (WAV)",
+            }
+        },
     )
     def speech(body: SpeechRequest | None = None, _=Depends(actor), svc=Depends(service)):
         """Spoken guidance from the board TTS. The app plays the WAV; nothing is stored."""
@@ -475,7 +511,14 @@ def create_app(settings=None, clock=None, device=None):
     async def read_audio(file, limit=None):
         """Read an uploaded WAV/M4A/WebM file and check its size, MIME type and signature."""
         limit = limit or settings.max_upload_bytes
-        allowed = {"audio/wav", "audio/x-wav", "audio/mp4", "audio/m4a", "audio/webm"}
+        allowed = {
+            "audio/wav",
+            "audio/x-wav",
+            "audio/mp4",
+            "audio/m4a",
+            "audio/x-m4a",
+            "audio/webm",
+        }
         if file.content_type not in allowed:
             raise DomainError("UNSUPPORTED_AUDIO", "WAV·M4A·WebM 오디오를 사용하세요.", 415)
         chunks, size = [], 0
@@ -498,7 +541,7 @@ def create_app(settings=None, clock=None, device=None):
             file.content_type in {"audio/wav", "audio/x-wav"}
             and content[:4] == b"RIFF"
             and content[8:12] == b"WAVE"
-            or file.content_type in {"audio/mp4", "audio/m4a"}
+            or file.content_type in {"audio/mp4", "audio/m4a", "audio/x-m4a"}
             and content[4:8] == b"ftyp"
             or file.content_type == "audio/webm"
             and content[:4] == b"\x1aE\xdf\xa3"

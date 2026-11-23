@@ -130,7 +130,7 @@ Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으
 
 녹음은 `/recordings`로 multipart `file`을 올립니다. 파일 ID·sha256을 저장하고 원본은 인증된 `/recordings/{id}/audio`로 받습니다. `HANDSON_STT_URL`을 주면 `/transcriptions`가 저장된 녹음을 같은 보드의 STT 서비스(HandsOn-AI `agent_service/stt_service.py`, 기본 `http://127.0.0.1:8768`, 마음AI 배포 SenseVoice·VAD 모델)로 보내 실제 전사문을 돌려줍니다. 이때 응답은 `dataOrigin: onDeviceStt`, `provider`, `model`, `durationSec`, 구간별 `segments`를 담고 `status`는 `completed`입니다. 같은 requestId로 다시 요청하면 저장된 결과를 그대로 돌려주며 STT를 다시 실행하지 않습니다. 같은 requestId가 처리 중일 때 들어온 요청은 그 작업이 끝나기를 기다려 같은 결과를 받습니다(대기 시간을 넘기면 `409 STT_IN_PROGRESS`, retryable). STT 응답 형식이 잘못되면(`text`가 비었거나 문자열이 아닌 경우 등) `503 STT_UNAVAILABLE`입니다. STT 서비스가 꺼져 있거나 바쁘면 `503 STT_UNAVAILABLE`(retryable, 저장하지 않으므로 같은 requestId로 재시도 가능)이고, 말소리가 없거나 형식을 읽을 수 없으면 STT 서비스의 코드(`NO_SPEECH`, `DECODER_MISSING` 등)를 저장된 오류로 돌려줍니다. M4A·WebM은 보드에 PyAV 또는 ffmpeg가 있어야 합니다. `HANDSON_STT_URL`이 없으면 STT는 미연결입니다. 개발 시험을 하려면 숙련자 권한으로 `/simulation/transcripts`에 `{requestId, recordingId, text}`를 등록하고, `/transcriptions`에 `{requestId, recordingId}`를 요청합니다. 결과는 fixture 텍스트이며 실제 인식으로 표시하지 않습니다.
 
-초안 생성은 `{requestId,title,confirmedText,recordingId?}`를 받습니다. 모의 초안은 입력 설명을 보존하고 needsReview·pendingItems를 남깁니다. 검토 PATCH에서 단계 검토와 실행 기준을 입력하고 pendingItems를 비운 뒤 승인합니다. 승인할 때마다 새 불변 버전이 생기며 진행 중 세션에는 기존 버전이 유지됩니다. 결과 재측정 요청 검토도 기존 완료 세션을 다시 열거나 과거 측정을 지우지 않습니다. 필요하면 새 세션을 만듭니다.
+초안 생성은 `{requestId,title,confirmedText,recordingId?}`를 받습니다. `HANDSON_AGENT_URL`이 설정돼 있으면 같은 보드의 명령 해석 에이전트(`POST /v1/agent/draft`, 규칙 기반 `onDevice-rules-v1`)에 확정 전사문을 보내 단계와 실행 기준 제안(거리 범위·조도 하한·반복·안정화)을 받습니다. 받은 단계는 모두 `needsReview: true`로 두고, 기준값은 `ExecutionPolicy`로 검증한 뒤 넣으며, 찾은 기준값·기본값 안내를 pendingItems에 남깁니다. 준비물·주의사항은 에이전트가 아니라 아래 명시 목록 규칙이 정합니다. 에이전트가 꺼져 있거나 응답이 잘못되면 기존 검토 템플릿(전사문 한 단계)으로 만들며, 출처는 `stepExtraction.source`(`onDeviceAgent`/`backend`)에 남깁니다. 모의 초안은 입력 설명을 보존하고 needsReview·pendingItems를 남깁니다. 검토 PATCH에서 단계 검토와 실행 기준을 입력하고 pendingItems를 비운 뒤 승인합니다. 승인할 때마다 새 불변 버전이 생기며 진행 중 세션에는 기존 버전이 유지됩니다. 결과 재측정 요청 검토도 기존 완료 세션을 다시 열거나 과거 측정을 지우지 않습니다. 필요하면 새 세션을 만듭니다.
 
 ## 하드웨어 모드와 출처
 
@@ -156,6 +156,14 @@ Authorization 헤더를 사용할 수 있는 클라이언트도 첫 프레임으
 
 세션 생성에 `resumePolicyVersion:"2.0"`을 명시하면 resume·requestRecovery에서 현재 holdId·cursorId와 연결된 작업자 confirmation을 검증·기록합니다. resume는 요청 안에서 센서를 재점검하며, 실패 시도가 없는 자동 보류에서도 사용할 수 있습니다. 생략은 기존 1.0입니다. workflowVersion과 독립적으로 선택하며 자세한 경로·확인·오류·멱등성은 [pause-resume.md](pause-resume.md)를 참고하세요.
 
+## AI 경로 점검과 전용 초안 생성
+
+준비물 추출과 완전한 AI 초안 생성을 구분합니다. generationMode=ai는 전용 생성기 미연결 시 DRAFT_NOT_CONNECTED이고, 설정한 생성기의 응답 오류는 DRAFT_UNAVAILABLE입니다. 규칙·AI 생성 여부는 generation과 generator를 확인합니다. 명령 제안·재측정·TTS binary 응답과 아직 AI 측 구현이 필요한 계약은 [ai-integration-audit.md](ai-integration-audit.md)에 정리했습니다.
+
 ## 초안 준비물·주의사항 보존
 
 POST /procedures/drafts는 선택적인 materials/precautions 배열을 받고, 생략 시 원문에 명시된 목록을 규칙으로 추출합니다. PATCH /procedures/{id}/draft는 두 배열을 포함한 부분 수정을 지원하며 생략한 항목을 보존합니다. 승인 시 materials→materials/equipment 및 precautions를 같은 값으로 복사합니다. 실제 AI 호출로 표시하지 않으며 기존 기록을 자동 변경하지 않습니다. 요청 예시와 TEST4 보완 절차는 [draft-content.md](draft-content.md)를 참고하세요.
+
+## 새 실험 절차 선택과 기존 세션 버전
+
+연구생 홈 approvedProcedures와 GET /procedures는 공통 최신 승인 버전 선택 함수를 사용하며 절차 ID별 한 건만 반환합니다. kit-distance는 1.1.0을 선택합니다. 기존 세션의 procedure 스냅샷과 ongoingSession.procedureVersion은 바꾸지 않으므로 1.0.0 세션 이어하기와 명시적 과거 버전 조회는 유지됩니다.
