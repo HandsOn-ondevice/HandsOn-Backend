@@ -9,6 +9,23 @@ LABELS = {
 # STT may omit sentence punctuation. End at an explicit predicate instead.
 ENDING = r"(?:입니다|이에요|예요|이다)(?=\s|[.。!?]|$)"
 
+# Split only when the entire list is covered by recognisable component names.
+# Unrecognised STT words stay intact for human correction.
+COMPONENT = re.compile(
+    r"Orange\s*Pi(?:\s*5\s*(?:Plus|플러스))?|오렌지\s*파이(?:\s*5\s*플러스)?|"
+    r"초음파\s*(?:거리\s*)?센서|조도\s*센서|ADC\s*모듈|LED|엘이디|"
+    r"브레드보드|빵보드|점퍼\s*선|연결\s*선|전원\s*장치|저항|측정\s*대상물",
+    re.IGNORECASE,
+)
+
+
+def split_spoken_materials(body):
+    matches = list(COMPONENT.finditer(body))
+    remainder = COMPONENT.sub("", body)
+    if len(matches) > 1 and not re.sub(r"\s|및|그리고|하고|와|과", "", remainder):
+        return [match.group().strip() for match in matches]
+    return None
+
 
 def extract(text, field):
     pattern = rf"(?:{LABELS[field]})\s*(?:은|는|[:：])\s*(.+?)(?:{ENDING}|[\n。!?]|\.(?=\s|$)|$)"
@@ -19,8 +36,11 @@ def extract(text, field):
             continue
         parts = re.split(r"[,，·ㆍ]|\s+및\s+", body) if field == "materials" else [body]
         if field == "materials" and len(parts) == 1:
-            # Keep uncertain unpunctuated lists intact for a human to split.
-            ambiguous = True
+            spoken = split_spoken_materials(body)
+            if spoken:
+                parts = spoken
+            else:
+                ambiguous = True
         for part in parts:
             part = part.strip().strip('"“”')
             if part and part not in items:
@@ -60,6 +80,7 @@ def payload(request):
         "pendingItems",
         "execution",
         "generationMode",
+        "title",
     ):
         if field not in request.model_fields_set:
             data.pop(field, None)

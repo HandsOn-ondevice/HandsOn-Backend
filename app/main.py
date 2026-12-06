@@ -465,8 +465,17 @@ def create_app(settings=None, clock=None, device=None):
         elif intent == "completeExecutionStep" and cursor:
             from app.engine import latest_attempt
 
+            steps = s["procedure"]["execution"].get("procedureSteps", [])
+            index = s["execution"].get("procedureStepIndex", 0)
             attempt = latest_attempt(s)
-            if attempt:
+            if index < len(steps):
+                interpreted["command"] = {
+                    "type": "confirmProcedureStep",
+                    "cursorId": cursor["cursorId"],
+                    "stepId": steps[index]["id"],
+                }
+                interpreted["intent"] = "confirmProcedureStep"
+            elif attempt:
                 interpreted["command"] = {
                     "type": intent,
                     "cursorId": cursor["cursorId"],

@@ -10,6 +10,13 @@ export interface Cursor {
   trialIndex: number;
 }
 
+export interface ProcedureStep {
+  id: string;
+  title: string;
+  description: string;
+  requiresMeasurement: boolean;
+}
+
 export interface BackendSession {
   sessionId: string;
   operatorId: string;
@@ -41,11 +48,12 @@ export interface BackendSession {
     procedureId: string;
     version: string;
     approval: 'approved';
-    execution: { provenance: 'approved'; [key: string]: unknown };
+    execution: { provenance: 'approved'; procedureSteps?: ProcedureStep[]; [key: string]: unknown };
     [key: string]: unknown;
   };
   execution?: {
     cursor: Cursor | null;
+    procedureStepIndex?: number;
     attempts: Array<{ attemptId: string; status: string; cursor: Cursor; [key: string]: unknown }>;
     [key: string]: unknown;
   };
@@ -65,6 +73,7 @@ export type Command =
   | { type: 'completePreparation' | 'startDeviceCheck' | 'startExecution' | 'pause' | 'cancel' }
   | { type: 'resume'; confirmation?: ResumeConfirmation }
   | { type: 'requestExecutionSample'; cursorId: string }
+  | { type: 'confirmProcedureStep'; cursorId: string; stepId: string }
   | { type: 'completeExecutionStep'; cursorId: string; sampleAttemptId: string }
   | { type: 'requestCleanup' | 'submitResult' }
   | { type: 'setCleanupCheck'; checkId: 'powerOff' | 'cables' | 'storage'; checked: true }
@@ -117,6 +126,7 @@ export class HandsOnApi {
     requestId: string;
     workflowVersion?: '1.0' | '2.0';
     resumePolicyVersion?: '1.0' | '2.0';
+    followProcedureSteps?: boolean;
     operatorId: 'operator-01';
     procedure: { procedureId: string; version: string };
   }): Promise<BackendSession> {
@@ -124,6 +134,7 @@ export class HandsOnApi {
       requestId: input.requestId, operatorId: input.operatorId,
       ...(input.workflowVersion ? { workflowVersion: input.workflowVersion } : {}),
       ...(input.resumePolicyVersion ? { resumePolicyVersion: input.resumePolicyVersion } : {}),
+      ...(input.followProcedureSteps !== undefined ? { followProcedureSteps: input.followProcedureSteps } : {}),
       procedureId: input.procedure.procedureId, procedureVersion: input.procedure.version,
       workProfileId: 'kit-distance-v1',
     });

@@ -23,11 +23,12 @@ from app.adapters import (
 from app.adapters import (
     DraftUnavailable as AgentDraftUnavailable,
 )
-from app.catalog import LEGACY_POLICY, POLICY, PROFILE, procedure
+from app.catalog import LEGACY_POLICY, POLICY, PROFILE, procedure, runtime_procedure
 from app.draft_generator import BoardDrafts, DraftUnavailable
 from app.errors import DomainError
 from app.models import CURRENT_KIT_VERSION, ExecutionPolicy, SimulationConfig
 from app.storage import Database, encode
+from app.transcript_policy import apply_explicit_repetitions
 
 
 class Service:
@@ -345,6 +346,7 @@ class Service:
             p = self._get(db, "procedure", f"{request.procedureId}@{request.procedureVersion}")
             if p["approval"] != "approved" or p["workProfileId"] != request.workProfileId:
                 raise DomainError("INVALID_PROCEDURE", "승인된 키트 절차가 필요합니다.", 400)
+            p = runtime_procedure(p, self.device.origin, request.followProcedureSteps)
             s = {
                 "sessionId": uid("session"),
                 "operatorId": actor,
@@ -380,6 +382,8 @@ class Service:
             return 201, s
 
         payload = request.model_dump()
+        if not request.followProcedureSteps:
+            payload.pop("followProcedureSteps")
         if request.resumePolicyVersion is None:
             payload.pop("resumePolicyVersion")
         if request.workflowVersion == "1.0":
@@ -698,6 +702,7 @@ class Service:
         if generated is None and request.generationMode != "rules" and self.draft_ai is not None:
             try:
                 structure = self.draft_ai.structure(request.confirmedText)
+                structure = apply_explicit_repetitions(structure, request.confirmedText)
                 if structure["execution"] is not None:
                     structure["execution"] = ExecutionPolicy(**structure["execution"]).model_dump()
             except (AgentDraftUnavailable, ValidationError):
@@ -790,6 +795,8 @@ class Service:
                 revision=draft["revision"] + 1,
                 savedAt=self.clock.iso(),
             )
+            if "title" in request.model_fields_set:
+                draft["title"] = request.title
             if "steps" in request.model_fields_set:
                 draft["steps"] = [s.model_dump() for s in request.steps]
             if "pendingItems" in request.model_fields_set:
@@ -832,6 +839,7 @@ class Service:
             p = procedure(identifier, version, draft["title"], draft["execution"])
             p.update(
                 steps=[s["description"] for s in draft["steps"]],
+                reviewedSteps=deepcopy(draft["steps"]),
                 stepCount=len(draft["steps"]),
                 description=draft["description"],
                 approvedBy=actor,
@@ -846,6 +854,7 @@ class Service:
                     draft.get("generation", {"mode": "rules", "modelCalled": False})
                 ),
             )
+            p = runtime_procedure(p, self.device.origin)
             self.db.put(db, "procedure", f"{identifier}@{version}", p)
             return 201, p
 

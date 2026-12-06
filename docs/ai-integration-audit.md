@@ -29,7 +29,7 @@ PR #28 이후 기존 에이전트의 /v1/agent/draft 초안 구조화 경로가 
 
 POST /procedures/drafts의 generationMode:
 
-- auto(기본): 별도 생성기 설정이 있으면 호출하고, 없으면 기존 agent/draft 구조화 경로를 사용하며 실패 시 검토용 규칙 초안
+- auto(기본): 전용 생성기가 설정되면 호출하고, 호출 실패 시 `503 DRAFT_UNAVAILABLE`을 반환합니다. 전용 생성기가 없으면 agent/draft를 사용하고, 해당 경로가 없거나 실패하면 검토용 규칙 초안을 반환합니다.
 - rules: 항상 규칙 초안
 - ai: 생성기 없으면 503 DRAFT_NOT_CONNECTED. 생성기 오류·잘못된 응답은 503 DRAFT_UNAVAILABLE이며 규칙 결과를 AI 결과처럼 대체하지 않음
 

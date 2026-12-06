@@ -80,7 +80,11 @@ def sensor_issue(report, policy, clock, requested_at=None):
     if r.get("bootId") != clock.boot_id:
         return {"code": "SENSOR_STALE", "message": "이전 프로세스의 측정값입니다."}
     if not policy["distanceMinCm"] <= value <= policy["distanceMaxCm"]:
-        return {"code": "DISTANCE_OUT_OF_RANGE", "message": "시연용 거리 조건을 벗어났습니다."}
+        return {
+            "code": "DISTANCE_OUT_OF_RANGE",
+            "message": f"현재 거리 {value:g}cm입니다. 대상물을 "
+            f"{policy['distanceMinCm']:g}~{policy['distanceMaxCm']:g}cm에 맞춘 뒤 다시 점검하세요.",
+        }
     light_sensors = [s for s in report.get("sensors", []) if s.get("sensorId") == "light-01"]
 
     if len(light_sensors) != 1:
@@ -123,7 +127,8 @@ def sensor_issue(report, policy, clock, requested_at=None):
     if light_value < policy["lightMinRaw"]:
         return {
             "code": "LIGHT_TOO_DARK",
-            "message": "주변 밝기가 기준보다 낮습니다.",
+            "message": f"현재 조도 {light_value:g} ADC입니다. 기준 {policy['lightMinRaw']} "
+            "ADC 이상이 되도록 주변을 밝게 한 뒤 다시 점검하세요.",
         }
 
     return None
@@ -324,10 +329,21 @@ def apply_command(session, command, clock, request_id, diagnostics):
             session["phase"] = "awaitingDeviceCheck"
             session["checks"][-1].update(checked=False, confirmedAt=None, evidenceId=None)
             raise DomainError("CHECK_EXPIRED", "점검 유효 시간이 지났습니다. 재점검하세요.", 423)
-        issue = sensor_issue(diagnostics(), policy, clock)
+        report = diagnostics()
+        issue = sensor_issue(report, policy, clock)
         if issue:
             session["phase"] = "awaitingDeviceCheck"
             session["checks"][-1].update(checked=False, confirmedAt=None, evidenceId=None)
+            session["deviceChecks"].append(
+                {
+                    "attemptId": uid("check"),
+                    "status": "failed",
+                    "startedAt": clock.iso(),
+                    "completedAt": clock.iso(),
+                    "report": report,
+                    "issue": issue,
+                }
+            )
             raise DomainError(issue["code"], issue["message"], 423)
         session["phase"] = "running"
         session["execution"] = {
@@ -337,6 +353,7 @@ def apply_command(session, command, clock, request_id, diagnostics):
             "pendingVoice": None,
             "voiceResolutions": [],
             "needsRemeasurement": False,
+            "procedureStepIndex": 0,
         }
         evidence(session, clock, "executionStarted", "program")
         event(session, clock, "executionStarted", request_id)
@@ -448,7 +465,45 @@ def apply_command(session, command, clock, request_id, diagnostics):
         execution["needsRemeasurement"] = False
         new_sample(session, clock, request_id)
         return
+    if kind == "confirmProcedureStep":
+        steps = policy.get("procedureSteps", [])
+        index = execution.get("procedureStepIndex", 0)
+        if index >= len(steps) or steps[index]["id"] != command["stepId"]:
+            raise DomainError("PROCEDURE_STEP_CONFLICT", "현재 절차 단계를 다시 확인하세요.")
+        if steps[index]["requiresMeasurement"]:
+            attempt = latest_attempt(session)
+            if not attempt or attempt["status"] != "ready" or attempt["purpose"] == "recoveryCheck":
+                raise DomainError("REMEASUREMENT_REQUIRED", "현재 회차의 측정값을 먼저 확인하세요.")
+            if (clock.monotonic() - attempt.get("sampleMonotonic", 0)) * 1000 > policy[
+                "staleAfterMs"
+            ]:
+                raise DomainError("SENSOR_STALE", "측정값이 오래되었습니다. 다시 측정하세요.", 423)
+            issue = sensor_issue(attempt["report"]["diagnostics"], policy, clock)
+            if issue:
+                raise DomainError(issue["code"], issue["message"], 423)
+        ev = evidence(
+            session,
+            clock,
+            "procedureStepConfirmed",
+            "human",
+            stepId=command["stepId"],
+            cursor=deepcopy(execution["cursor"]),
+        )
+        event(
+            session,
+            clock,
+            "procedureStepConfirmed",
+            request_id,
+            stepId=command["stepId"],
+            evidenceId=ev["evidenceId"],
+        )
+        execution["procedureStepIndex"] = index + 1
+        return
     if kind == "completeExecutionStep":
+        if execution.get("procedureStepIndex", 0) < len(policy.get("procedureSteps", [])):
+            raise DomainError(
+                "PROCEDURE_STEPS_INCOMPLETE", "실험 순서대로 각 단계를 확인하세요.", 422
+            )
         attempt = latest_attempt(session)
         if not attempt or attempt["attemptId"] != command["sampleAttemptId"]:
             raise DomainError("ATTEMPT_CONFLICT", "현재 회차의 최신 측정이 필요합니다.")
@@ -500,6 +555,7 @@ def apply_command(session, command, clock, request_id, diagnostics):
         )
         count = sum(a["status"] == "valid" for a in execution["attempts"])
         execution["cursor"] = cursor_for(session, count)
+        execution["procedureStepIndex"] = 0
         if execution["cursor"] is None:
             if session.get("workflowVersion") == "2.0":
                 session.update(phase="awaitingCleanup", measurementCompletedAt=clock.iso())

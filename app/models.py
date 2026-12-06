@@ -30,6 +30,7 @@ class CreateSession(Model):
     procedureVersion: Id = CURRENT_KIT_VERSION
     workProfileId: Literal["kit-distance-v1"] = "kit-distance-v1"
     operatorId: Literal["operator-01"] = "operator-01"
+    followProcedureSteps: StrictBool = False
 
 
 class PreparationCheck(Model):
@@ -76,6 +77,12 @@ class CompleteCommand(Model):
     sampleAttemptId: Id
 
 
+class ConfirmProcedureStep(Model):
+    type: Literal["confirmProcedureStep"]
+    cursorId: Id
+    stepId: Id
+
+
 class RecoveryCommand(Model):
     type: Literal["requestRecovery"]
     cursorId: Id
@@ -114,6 +121,7 @@ Command = Annotated[
     | ResumeCommand
     | SampleCommand
     | CompleteCommand
+    | ConfirmProcedureStep
     | RecoveryCommand
     | RemeasureCommand
     | ClarifyCommand
@@ -196,6 +204,7 @@ class DraftStep(Model):
 class DraftPatch(Model):
     requestId: Id
     expectedRevision: Annotated[StrictInt, Field(ge=0)]
+    title: Annotated[str, Field(min_length=1, max_length=120)] | None = None
     steps: Annotated[list[DraftStep], Field(min_length=1, max_length=50)] = Field(
         default_factory=list
     )
@@ -207,9 +216,11 @@ class DraftPatch(Model):
     @model_validator(mode="after")
     def unique_steps(self):
         if not self.model_fields_set.intersection(
-            {"steps", "pendingItems", "execution", "materials", "precautions"}
+            {"title", "steps", "pendingItems", "execution", "materials", "precautions"}
         ):
             raise ValueError("At least one draft field must be provided")
+        if "title" in self.model_fields_set and self.title is None:
+            raise ValueError("Title cannot be null")
         if "execution" in self.model_fields_set and self.execution is None:
             raise ValueError("Execution cannot be null; omit it to keep the current policy")
         if len({s.id for s in self.steps}) != len(self.steps):

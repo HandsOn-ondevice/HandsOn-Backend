@@ -196,7 +196,7 @@ def test_legacy_creation_and_patch_replay_keep_original_fingerprints(client):
         pendingItems=[],
         execution=POLICY,
     )
-    payload = old_patch.model_dump(exclude={"materials", "precautions"})
+    payload = old_patch.model_dump(exclude={"title", "materials", "precautions"})
     svc.mutate(
         "expert-01", "old-patch", f"draft.patch:{draft['id']}", payload, lambda db: (200, draft)
     )

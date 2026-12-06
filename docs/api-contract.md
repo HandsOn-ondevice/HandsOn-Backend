@@ -1,6 +1,6 @@
 # 앱·장치 연동 계약 v1
 
-Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulation`(기본값) 또는 `hardware`이며 `/system/health`에서 확인합니다. `/docs`에서 요청 스키마를 확인할 수 있습니다. 이 문서는 backend 저장소 기준이며 프론트엔드에 실제 Repository를 주입하는 작업은 아직 하지 않았습니다.
+Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulation`(기본값) 또는 `hardware`이며 `/system/health`에서 확인합니다. `/docs`에서 요청 스키마를 확인할 수 있습니다. 이 문서는 백엔드의 HTTP·WebSocket 계약을 설명합니다.
 
 ## 프론트엔드에서 연결할 경계
 
@@ -13,7 +13,7 @@ Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulat
 | 세션 조회 | `GET /sessions/{id}` |
 | 세션 명령 | `POST /sessions/{id}/commands` |
 | 구독 | HTTP polling 또는 `/ws/v1/sessions/{id}` |
-| 명령 모의 해석 | `POST /sessions/{id}/voice/interpret` |
+| 텍스트 명령 후보 해석 | `POST /sessions/{id}/voice/interpret` |
 | 음성 녹음 해석 | `POST /sessions/{id}/voice/audio` |
 | 결과·이력 | `GET /results/{sessionId}`, `GET /sessions/{id}/history` |
 | 기록 내보내기 | `GET /sessions/{id}/export?format=json` 또는 `csv` |
@@ -69,7 +69,8 @@ Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulat
 | `startDeviceCheck` | 준비 완료; 이전 점검 효력을 즉시 초기화 |
 | `startExecution` | 유효 기간 내 점검 통과 + 현재 센서 재검사 |
 | `requestExecutionSample` | 현재 `cursorId`; 서버가 안정화 시간 후 새 측정 |
-| `completeExecutionStep` | 현재 `cursorId`, 최신 ready 상태 `sampleAttemptId` |
+| `confirmProcedureStep` | 현재 `cursorId`, 순서상 현재 `stepId`. 측정이 필요한 단계에는 현재 회차의 유효 측정이 필요합니다. |
+| `completeExecutionStep` | 현재 `cursorId`, 최신 ready 상태 `sampleAttemptId`. 절차 단계가 있는 경우 모두 확인한 후 호출합니다. |
 | `pause` / `resume` / `cancel` | 동일 commands 경로 사용; 별도 pause/resume 경로 없음 |
 | `requestRecovery` | 현재 `cursorId`, 실패한 `blockedAttemptId` |
 | `requestRecoveryRemeasurement` | 현재 `cursorId`, recovered 상태 `recoveryId` |
@@ -81,6 +82,14 @@ Base URL: `http://<서버 LAN IP>:8080/api/v1`. 서버 실행 모드는 `simulat
 | `submitResult` | 2.0 정리 확인 완료 후 결과 제출·공개 |
 
 `resume`은 새 센서 점검을 하고 예전 측정을 완료 근거로 사용하지 않습니다. 일반 일시정지 뒤에는 새 `requestExecutionSample`, 복구 점검 뒤에는 `requestRecoveryRemeasurement`를 요청합니다. 모든 명령은 최신 revision으로 보내야 합니다.
+
+### 승인 절차의 단계별 실행
+
+`POST /sessions`에서 `followProcedureSteps: true`를 보내면 숙련자가 승인한 사용자 절차의 단계가 `procedure.execution.procedureSteps`에 포함됩니다. 각 단계에는 `id`, `title`, `description`, `requiresMeasurement`가 있습니다. 서버는 단계 제목·설명으로 측정 필요 여부를 분류합니다. 기본 키트 절차와 옵션을 생략한 세션은 회차 단위로 진행합니다.
+
+`session.execution.procedureStepIndex`는 현재 회차에서 확인할 단계의 0부터 시작하는 인덱스입니다. 단계 확인은 `procedureStepConfirmed`로 기록되며, 다음 회차가 시작되면 인덱스가 0으로 초기화됩니다. 순서가 다른 단계는 `409 PROCEDURE_STEP_CONFLICT`, 유효한 회차 측정이 없는 단계는 `409 REMEASUREMENT_REQUIRED`, 단계 확인을 마치기 전의 회차 확정은 `422 PROCEDURE_STEPS_INCOMPLETE`를 반환합니다.
+
+음성 완료 발화는 현재 확인할 단계가 있으면 `confirmProcedureStep` 후보가 될 수 있습니다. 작업자는 후보 확인 후 최신 revision으로 명령을 보냅니다.
 
 ## 오류와 재전송 규칙
 

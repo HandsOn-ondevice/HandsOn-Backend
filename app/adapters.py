@@ -96,16 +96,17 @@ class SimulatedDevice:
                 "message": f"모의 센서 상태: {scenario}",
             }
 
+        light_observed_at = clock.iso()
         light_sensor = {
             "sensorId": "light-01",
             "status": "passed",
-            "checkedAt": clock.iso(),
+            "checkedAt": light_observed_at,
             "readings": [
                 {
                     "metricId": "lightRaw",
                     "value": 2400,
                     "unit": "adc",
-                    "observedAt": clock.iso(),
+                    "observedAt": light_observed_at,
                     "source": "api",
                     "dataOrigin": self.origin,
                     "sampleSequence": sequence,
@@ -235,16 +236,17 @@ class HardwareDevice:
 
         try:
             light_raw, light_voltage = self._read_light()
+            light_observed_at = clock.iso()
             light_sensor = {
                 "sensorId": "light-01",
                 "status": "passed",
-                "checkedAt": clock.iso(),
+                "checkedAt": light_observed_at,
                 "readings": [
                     {
                         "metricId": "lightRaw",
                         "value": light_raw,
                         "unit": "adc",
-                        "observedAt": clock.iso(),
+                        "observedAt": light_observed_at,
                         "source": "api",
                         "dataOrigin": self.origin,
                         "sampleSequence": sequence,
@@ -254,7 +256,7 @@ class HardwareDevice:
                         "metricId": "voltage",
                         "value": light_voltage,
                         "unit": "V",
-                        "observedAt": clock.iso(),
+                        "observedAt": light_observed_at,
                         "source": "api",
                         "dataOrigin": self.origin,
                         "sampleSequence": sequence,

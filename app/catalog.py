@@ -1,3 +1,4 @@
+import re
 from copy import deepcopy
 
 from app.models import CURRENT_KIT_VERSION, ExecutionPolicy
@@ -47,12 +48,63 @@ DEVICE_CHECK = {
         {
             "sensorId": "distance-01",
             "title": "초음파 거리 센서",
-            "description": "모의 거리값",
+            "description": "초음파 센서의 거리 측정값",
             "required": True,
             "metrics": [{"id": "distance", "label": "거리", "unit": "cm"}],
-        }
+        },
+        {
+            "sensorId": "light-01",
+            "title": "조도 센서",
+            "description": "조도 원시값(ADC), lux 단위 아님",
+            "required": True,
+            "metrics": [{"id": "lightRaw", "label": "조도 원시값", "unit": "adc"}],
+        },
     ],
 }
+
+
+def runtime_procedure(value, origin, follow_steps=False):
+    """Build a session snapshot without rewriting an approved or historical version."""
+    value = deepcopy(value)
+    value["dataOrigin"] = origin
+    value["deviceCheck"] = deepcopy(DEVICE_CHECK)
+    materials = value.get("materials", value.get("equipment", []))
+    for item in value["preparation"]:
+        if item["id"] == "materials":
+            text = (
+                "준비물: " + ", ".join(materials)
+                if materials
+                else "승인 절차의 준비물을 확인하세요."
+            )
+            item.update(description=text, guidance=text)
+    policy = value["execution"]
+    value["criteria"] = [
+        {
+            "title": "실행 기준",
+            "description": f"거리 {policy['distanceMinCm']:g}~{policy['distanceMaxCm']:g}cm, "
+            f"조도 {policy['lightMinRaw']} ADC 이상, "
+            f"조건별 총 {sum(c['repetitions'] for c in policy['conditions'])}회",
+        }
+    ]
+    if follow_steps and value.get("approvedBy") != "seed-expert":
+        reviewed = value.get("reviewedSteps") or [
+            {"id": f"procedure-step-{i}", "title": text[:80], "description": text}
+            for i, text in enumerate(value.get("steps", []), 1)
+        ]
+        policy["procedureSteps"] = [
+            {
+                **step,
+                "requiresMeasurement": bool(
+                    re.search(
+                        r"거리|조도|측정|실측|기록|완료", step["title"] + " " + step["description"]
+                    )
+                ),
+            }
+            for step in reviewed
+        ]
+    else:
+        policy.pop("procedureSteps", None)
+    return value
 
 
 def procedure(
