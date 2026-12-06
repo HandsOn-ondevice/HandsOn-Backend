@@ -1,93 +1,149 @@
-# HandsOn Backend
+<div align="center">
+  <img src="docs/readme/handson-logo.png" alt="HandsOn 로고" width="128" />
 
-HandsOn의 FastAPI 서버입니다. 오렌지파이에서 초음파 거리·조도 센서와 LED를 제어하고, 숙련자가 승인한 실험 절차를 연구생 앱에서 실행합니다. SQLite에 승인 버전, 세션, 사람의 확인, 센서 근거, 결과를 저장합니다. 서버는 **오렌지파이 한 대, 키트 회로 한 개, Uvicorn worker 한 개**를 기준으로 동작합니다.
+  <h1>HandsOn · Backend</h1>
+  <p><strong>말로 남긴 실험 절차를, 센서 근거가 있는 실행 기록으로</strong></p>
+  <p>숙련자의 실험 노하우를 승인된 절차로 만들고<br />연구생의 준비부터 결과 제출까지 안내하는 실험 지원 시스템입니다.</p>
+  <p>
+    <img src="https://img.shields.io/badge/Python-3.11%2B-306998?style=flat-square" alt="Python 3.11 이상" />
+    <img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square" alt="FastAPI" />
+    <img src="https://img.shields.io/badge/SQLite-WAL-003B57?style=flat-square" alt="SQLite WAL" />
+    <img src="https://img.shields.io/badge/Orange%20Pi-5%20Plus-E67824?style=flat-square" alt="Orange Pi 5 Plus" />
+  </p>
+  <p>
+    <a href="#service">서비스 소개</a> · <a href="#workflow">주요 기능</a> · <a href="#screens">서비스 화면</a> · <a href="#backend">기술 스택</a> · <a href="#start">실행 방법</a> · <a href="#team">팀 기여</a>
+  </p>
+</div>
 
-## 로컬에서 실행
+<a name="service"></a>
 
-Python 3.11 이상이 필요합니다. 저장소 루트에서 실행합니다.
+## 서비스 소개
+
+**숙련자가 설명한 실험을, 처음 수행하는 연구생도 같은 순서와 기준으로 진행할 수 있을까요?**
+
+HandsOn은 숙련자의 음성 설명을 검토 가능한 절차 초안으로 정리합니다. 숙련자가 준비물, 주의사항, 실험 순서와 측정 기준을 확인해 승인하면 연구생 앱에서 그 버전으로 실험을 시작할 수 있습니다. 백엔드는 오렌지파이의 센서값과 작업자의 확인을 기록해, 숙련자가 제출된 결과와 그 근거를 함께 검토할 수 있게 합니다.
+
+| 숙련자 | 연구생 | 오렌지파이 백엔드 |
+| --- | --- | --- |
+| 절차를 설명·검토·승인하고 제출 결과를 확인합니다. | 준비물을 확인하고 절차에 따라 측정·정리·제출합니다. | 거리·조도를 확인하고 LED를 제어하며 실험 상태와 근거를 저장합니다. |
+
+[모바일 앱 · HandsOn Frontend](https://github.com/HandsOn-ondevice/HandsOn-Frontend) · [온디바이스 AI · HandsOn AI](https://github.com/HandsOn-ondevice/HandsOn-AI)
+
+<a name="workflow"></a>
+
+## 주요 기능
+
+### 음성 설명을 승인 절차로
+
+녹음을 전사하고 숙련자가 확인한 원문으로 초안을 만듭니다. 숙련자가 제목, 준비물, 주의사항, 단계, 실행 기준을 검토해 승인하면 고정된 절차 버전이 발행됩니다. 진행 중인 세션은 시작 당시의 버전을 사용합니다.
+
+### 점검과 측정을 회차별로 안내
+
+연구생의 준비 확인과 서버의 장치 점검을 거쳐 실험을 시작합니다. 백엔드는 초음파 거리와 조도 ADC 값을 읽고 승인 기준, 단위, 측정 시각을 검사합니다. 음성 명령은 후보로 표시되고 작업자가 확인한 뒤 실행합니다.
+
+### 센서 오류를 보류하고 같은 회차에서 복구
+
+센서 응답이 없거나 기준을 벗어나면 보류 이유를 기록합니다. 연구생은 점검과 재측정을 거쳐 같은 회차에서 이어갑니다. 센서 관측값과 작업자의 완료 확인은 각각의 근거로 저장됩니다.
+
+### 결과 제출과 검토
+
+연구생은 마지막 회차를 완료한 뒤 장치를 정리하고 결과를 제출합니다. 숙련자는 제출 결과와 보류·재측정 이력을 조회하고 검토 의견을 남길 수 있습니다. 세션 이력은 JSON 또는 CSV로 내보낼 수 있습니다.
+
+<a name="screens"></a>
+
+## 서비스 화면
+
+<table>
+  <thead>
+    <tr>
+      <th width="33%">숙련자 홈</th>
+      <th width="33%">연구생 실험 실행</th>
+      <th width="33%">숙련자 결과 검토</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center" valign="top"><img src="docs/readme/expert-home.png" width="220" alt="음성으로 새 절차를 만들고 검토할 항목을 확인하는 숙련자 홈" /></td>
+      <td align="center" valign="top"><img src="docs/readme/session-execution.png" width="220" alt="현재 회차, 센서값, 음성 안내를 표시하는 실험 실행 화면" /></td>
+      <td align="center" valign="top"><img src="docs/readme/result-review.png" width="220" alt="보류 사유와 재측정 근거를 표시하는 결과 검토 화면" /></td>
+    </tr>
+  </tbody>
+</table>
+
+프론트엔드 검증용 합성 데이터로 촬영한 화면입니다. 화면의 LED 실험과 센서 단위는 예시이며, 보드의 기본 실험은 초음파 거리(cm)와 조도(ADC)를 사용합니다. [프론트엔드 화면 검증 기록](https://github.com/HandsOn-ondevice/HandsOn-Frontend/tree/main/docs/validation)
+
+<a name="backend"></a>
+
+## 백엔드 기술 스택
+
+| 영역 | 기술과 역할 |
+| --- | --- |
+| API | Python 3.11+, FastAPI, Pydantic · REST API, WebSocket, 입력 검증 |
+| 상태·저장 | SQLite WAL · 절차 버전, 센서 근거, 세션 이벤트, 결과 및 녹음 원본 |
+| 권한 | 역할별 Bearer 토큰 · 연구생과 숙련자 API 권한 |
+| 보드·AI | Orange Pi 5 Plus · 초음파, 조도 ADC, GPIO LED · 보드 STT, 명령 후보 해석, TTS, 절차 초안 어댑터 |
+| 실행·검증 | Uvicorn 단일 worker, systemd, uv · pytest, Ruff, GitHub Actions |
+| 앱 계약 | Swagger UI, OpenAPI, TypeScript 예제 클라이언트 |
+
+프론트엔드는 HTTP와 WebSocket으로 세션을 조회하고 명령을 보냅니다. 백엔드는 상태 전이, 센서 기준, 요청 중복을 검사하고 SQLite에 기록합니다. 보드 음성 서비스는 설정에 따라 연결하며, 승인과 실행은 사용자의 확인을 거칩니다.
+
+<details>
+<summary><strong>코드 구성과 연동 문서</strong></summary>
+
+```text
+app/main.py, models.py             HTTP · WebSocket · 요청 스키마
+app/engine.py, resumption.py       측정 · 보류 · 재개 규칙
+app/cleanup.py                     정리 · 결과 제출
+app/service.py, storage.py         비동기 작업 · SQLite 저장
+app/adapters.py, scripted_demo.py  센서 · GPIO · 음성 서비스 · 시연 모드
+contracts/                        OpenAPI · TypeScript 클라이언트
+tests/                            API · 상태 전이 · 보드 어댑터 검증
+```
+
+- [OpenAPI와 TypeScript 클라이언트](https://github.com/HandsOn-ondevice/HandsOn-Backend/tree/cfb0d33781a7a6e4ee72f8f5ac5d0dcd5d7f417b/contracts)
+- [앱 API 계약](https://github.com/HandsOn-ondevice/HandsOn-Backend/blob/cfb0d33781a7a6e4ee72f8f5ac5d0dcd5d7f417b/docs/api-contract.md)
+- [보드 설치·배포·백업](https://github.com/HandsOn-ondevice/HandsOn-Backend/blob/36cf417e849d0673b03cd6b7edb4cd81a971dd5b/docs/deployment.md)
+- [AI 연동 계약](https://github.com/HandsOn-ondevice/HandsOn-Backend/blob/36cf417e849d0673b03cd6b7edb4cd81a971dd5b/docs/ai-integration-audit.md)
+- [실제 보드 검증 기록](https://github.com/HandsOn-ondevice/HandsOn-Backend/blob/36cf417e849d0673b03cd6b7edb4cd81a971dd5b/docs/validation.md)
+
+</details>
+
+<a name="start"></a>
+
+## 로컬에서 실행하기
+
+팀이 통합한 실행 코드 기준입니다. Python 3.11 이상과 uv를 사용합니다. 승인 절차의 단계별 실행을 포함한 후속 변경은 [시연 흐름 PR #32](https://github.com/HandsOn-ondevice/HandsOn-Backend/pull/32)에서 확인할 수 있습니다.
 
 ```sh
+git clone --branch suhhee/feat-simulation-api https://github.com/HandsOn-ondevice/HandsOn-Backend.git
+cd HandsOn-Backend
 uv sync --frozen
 uv run --frozen uvicorn app.main:app --host 127.0.0.1 --port 8080 --workers 1
 ```
 
-uv 없이 서버만 실행할 때는 `python3 -m venv .venv`로 가상환경을 만들고 `.venv/bin/python -m pip install -r requirements.txt`로 실행 의존성을 설치합니다. 이후 `.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8080 --workers 1`로 시작합니다.
+기본 설정은 모의 센서 모드입니다. 서버가 실행된 상태에서 다른 터미널로 `uv run --frozen python scripts/demo.py`를 실행하면 준비, 점검, 센서 타임아웃, 복구 및 3회 측정을 HTTP로 재현합니다. [Swagger UI](http://127.0.0.1:8080/docs) · [상태 조회](http://127.0.0.1:8080/api/v1/system/health)
 
-- [Swagger UI](http://127.0.0.1:8080/docs)에서 요청 스키마를 확인합니다. 앱 API 기본 경로는 `/api/v1`입니다.
-- [상태 조회](http://127.0.0.1:8080/api/v1/system/health)는 인증 없이 호출합니다. `components`는 초기화된 어댑터를 보여 주며, AI 서비스의 응답 여부는 각 API로 확인합니다.
-- 첫 실행 시 `data/handson.db`가 생성됩니다. 기본 환경은 `kit-lab`, 프로필은 `kit-distance-v1`, 기본 절차는 `kit-distance@1.1.0`입니다. 기본 절차 1.0.0도 조회할 수 있습니다.
+<details>
+<summary><strong>실행 모드와 개발 정보</strong></summary>
 
-| 역할 | 개발용 Bearer 토큰 | 서버 식별자 |
-| --- | --- | --- |
-| 연구생 · 작업자 | `demo-operator-token` | `operator-01` |
-| 숙련자 · 모의 센서 제어 | `demo-expert-token` | `expert-01` |
-
-상태 조회를 제외한 앱 API에는 역할에 맞는 토큰을 사용합니다. WebSocket은 세션 구독 시 별도로 인증합니다. LAN에서 접속하려면 [.env.example](.env.example)을 참고해 역할별 토큰과 웹 앱의 `HANDSON_CORS_ORIGINS`를 설정한 뒤 `uv run --frozen --env-file .env uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1`로 실행합니다. 앱은 서버의 LAN IP와 8080 포트로 접속합니다. 로컬 실행에서 `.env`는 명시적으로 전달합니다.
-
-## 숙련자와 연구생의 작업 흐름
-
-| 담당 | 흐름 | 주요 API |
-| --- | --- | --- |
-| 숙련자 | 녹음 업로드 → 전사 → 원문 확인 → 초안 생성 → 제목·준비물·주의사항·단계·실행 기준 검토 → 승인 버전 발행 | `POST /recordings`, `POST /transcriptions`, `POST /procedures/drafts`, `PATCH /procedures/{id}/draft`, `POST /procedures/{id}/approve` |
-| 연구생 | 승인 버전 선택 → 준비 확인 → 장치 점검 → 실행 시작 → 측정·단계 확인 → 정리·제출 | `GET /procedures`, `POST /sessions`, `POST /sessions/{id}/commands` |
-| 숙련자 | 제출 결과 조회·검토. 필요한 경우 세션 이력을 JSON 또는 CSV로 내보냅니다. | `GET /home/expert`, `GET /results/{sessionId}`, `POST /results/{sessionId}/reviews`, `GET /sessions/{id}/export` |
-
-승인된 절차 버전은 고정됩니다. 세션 생성 시 `procedureId`와 `procedureVersion`을 지정하면 서버가 해당 승인본으로 실행 스냅샷을 만듭니다. 새 세션에서 최신 승인본을 선택할 수 있고, 진행 중인 세션은 생성 당시의 버전으로 이어갑니다. 실행 시작 직전 거리·조도를 다시 확인합니다. 기준을 벗어나면 최근 점검값과 기준을 표시하고 장치 점검 단계로 돌아갑니다. 센서 근거와 작업자의 완료 확인은 각각 기록됩니다. [앱 연동 계약](docs/api-contract.md), [초안 검토와 승인](docs/draft-content.md), [절차 버전 검증](docs/validation/home-procedure-versions.md)
-
-| 새 세션 옵션 | 동작 |
+| 모드 | 센서와 LED |
 | --- | --- |
-| `followProcedureSteps: true` | 숙련자가 승인한 사용자 절차에서 `confirmProcedureStep`을 순서대로 요청합니다. 측정이 필요한 단계에는 현재 회차의 유효 측정이 필요합니다. 모든 단계 확인 후 `completeExecutionStep`으로 회차를 확정합니다. 기본 키트 절차와 옵션을 생략한 세션은 기존 회차 흐름을 사용합니다. |
-| `workflowVersion: "2.0"` | 마지막 회차 확정 → `awaitingCleanup` → 정리 확인 → `readyToSubmit` → `submitResult` → `completed`. 제출 후 숙련자에게 공개됩니다. 생략 시 1.0 흐름으로 마지막 회차에서 완료됩니다. |
-| `resumePolicyVersion: "2.0"` | 보류 유형에 따라 작업자 확인을 받은 재개 또는 복구 점검을 요청합니다. 복구 점검에 성공하면 현재 회차를 다시 측정합니다. |
+| `HANDSON_MODE=simulation` | 모의 센서와 LED |
+| `HANDSON_MODE=hardware` | 보드의 거리·조도 센서와 GPIO LED |
+| `HANDSON_DEMO_SCENARIO=sensor-node-v1` | 대본용 모의 센서·전사·초안. hardware 모드에서 LED는 실제 GPIO 사용 |
 
-명령에는 사용자 동작별 `requestId`와 최신 `expectedRevision`을 보냅니다. 응답을 받지 못해 동일 요청을 다시 보낼 때는 원래 본문과 ID를 사용합니다. 비동기 점검과 측정 결과는 HTTP polling 또는 WebSocket으로 받습니다. 작업자 heartbeat가 만료되거나 서버가 재시작되면 미완료 작업은 보류 경로로 복구합니다. [정리·제출](docs/cleanup-submission.md), [일시정지·재개](docs/pause-resume.md), [측정 유효시간](docs/measurement-freshness.md)
+실습용 Bearer 토큰, LAN·CORS 설정, 테스트와 백업 명령은 개발 가이드에서 확인할 수 있습니다. [개발 가이드](https://github.com/HandsOn-ondevice/HandsOn-Backend/blob/cfb0d33781a7a6e4ee72f8f5ac5d0dcd5d7f417b/README.md) · [대본 시연](https://github.com/HandsOn-ondevice/HandsOn-Backend/blob/36cf417e849d0673b03cd6b7edb4cd81a971dd5b/docs/scripted-demo.md)
 
-## 센서 모드와 시연
+</details>
 
-| 설정 | 센서·LED | 데이터 경로 |
-| --- | --- | --- |
-| `HANDSON_MODE=simulation` (기본값) | 모의 센서·LED | `$HANDSON_DATA_DIR/handson.db` |
-| `HANDSON_MODE=hardware` | 보드의 거리·조도 센서, GPIO LED | `$HANDSON_DATA_DIR/handson.db` |
-| `HANDSON_DEMO_SCENARIO=sensor-node-v1` | 대본용 모의 센서·STT·명령·초안. hardware 모드에서는 LED를 실제 GPIO로 제어합니다. | `$HANDSON_DATA_DIR/scripted-demo/handson.db` |
+<a name="team"></a>
 
-`HANDSON_DATA_DIR`의 기본값은 `data`입니다. 데이터 출처 표시에는 응답의 `dataOrigin`을 사용합니다. 대본 시연의 센서 출처는 `simulation`이며 개별 LED 적용 결과는 자체 출처를 가집니다. 일반 hardware 모드에서 센서 읽기가 실패하면 오류와 함께 값이 비어 있는 응답을 반환합니다. 조도 단위는 ADC입니다.
+## 백엔드 팀 기여
 
-모의 모드로 서버를 켠 뒤 다른 터미널에서 `uv run --frozen python scripts/demo.py`를 실행합니다. 준비와 점검을 마친 후 모의 timeout으로 보류를 만들고, 복구·재측정 후 기본 절차에 따른 유효 측정 3회를 확인합니다. 미종료 세션이 있으면 `DEVICE_BUSY`를 반환합니다.
-
-숙련자 토큰으로 `POST /api/v1/simulation`에 `{"requestId":"scenario-001","config":{"scenario":"timeout"}}`을 보내 개별 시나리오도 재현할 수 있습니다. 지원 시나리오는 `normal`, `disconnected`, `timeout`, `stale`, `frozen`, `outOfRange`, `error`, `invalidUnit`, `nullValue`, `futureTimestamp`입니다. `distanceCm`과 `ledFailure`로 거리값과 LED 실패를 제어합니다. [대본 시연과 정상 모드 복귀](docs/scripted-demo.md), [실제 하드웨어 검증 기록](docs/validation.md)
-
-## 음성·AI 연동
-
-보드 서비스 URL과 대응하는 토큰 파일을 [환경 변수 예시](.env.example)에 따라 설정합니다. 센서 모드와 음성 어댑터는 각각 설정할 수 있습니다.
-
-| 연결 | 서버 동작 |
+| GitHub | 주요 기여 |
 | --- | --- |
-| `HANDSON_STT_URL` | 저장 녹음 또는 실행 중 음성을 보드에서 전사합니다. 미설정 시 등록한 모의 전사를 사용할 수 있고, 일반 모드에서 전사 경로가 없으면 `503 STT_NOT_CONNECTED`를 반환합니다. |
-| `HANDSON_AGENT_URL` | 현재 세션 문맥에서 음성 명령 후보를 해석하고, 전용 생성기가 없을 때 확인 원문을 초안으로 구조화할 수 있습니다. 명령 제안은 `executed: false`로 반환되며 작업자가 확인한 뒤 별도 명령 요청을 보냅니다. |
-| `HANDSON_DRAFT_URL` | `generationMode: auto` 또는 `ai` 요청을 전용 생성기에 전달합니다. 설정된 생성기가 실패하면 `DRAFT_UNAVAILABLE`, `ai` 모드에서 미설정이면 `DRAFT_NOT_CONNECTED`를 반환합니다. `rules` 모드는 검토용 규칙 초안을 생성합니다. |
-| `HANDSON_TTS_URL` | `POST /speech`에서 재생할 WAV를 반환합니다. 미설정 시 `503 TTS_NOT_CONNECTED`를 반환합니다. |
+| [@Kimsuhhee04](https://github.com/Kimsuhhee04) | 상태 전이·세션 API, 복구·정리·제출, 앱 연동과 배포 |
+| [@hyesngy](https://github.com/hyesngy) | 온디바이스 명령 해석, STT·TTS, 초안 구조화 |
+| [@yurnnseo](https://github.com/yurnnseo) | 오렌지파이 센서·LED, 하드웨어 응답 계약 |
 
-초안의 `generation`과 `stepExtraction`으로 생성 방식과 단계 구조화 출처를 확인합니다. 승인에는 숙련자의 검토와 실행 기준 확정이 필요합니다. [AI 경로·오류·서비스 계약](docs/ai-integration-audit.md)
-
-## 보드 운영과 개발 검증
-
-보드에서는 기존 `handson-backend.service` 사용자 서비스가 실행을 관리합니다. 코드·설정 반영 후 진행 중인 작업을 확인하고 `systemctl --user restart handson-backend.service`로 재시작합니다. 하드웨어 모드에는 보드 측 측정 프로그램과 장치 권한이 필요합니다. 가상환경은 대상 기기에서 생성합니다. [설치·환경 설정·업데이트](docs/deployment.md), [팀 인계](docs/hardware-handoff.md)
-
-```sh
-uv run --frozen pytest -q
-uv run --frozen ruff check app tests scripts
-uv run --frozen ruff format --check app tests scripts
-uv run --frozen python scripts/export_contract.py
-```
-
-CI는 Python 3.11·3.13에서 테스트, 린트, 포맷, OpenAPI 재생성 결과를 검사합니다. API를 변경하면 [OpenAPI](contracts/openapi.json)와 영향을 받는 [TypeScript 예제 클라이언트](contracts/handson-client.ts)를 확인합니다.
-
-SQLite는 WAL을 사용하며 녹음 원본을 BLOB으로 저장합니다. 녹음은 파일당 25MiB까지 업로드할 수 있으며 자동 만료는 없습니다. 백업은 `uv run --frozen python scripts/backup.py /tmp/handson-backup.db`를 사용합니다. 운영 데이터의 경로 지정과 복원 순서는 [배포 문서](docs/deployment.md)를 따릅니다.
-
-| 코드 | 담당 |
-| --- | --- |
-| `app/main.py`, `app/models.py` | HTTP·WebSocket·인증, 입출력 계약 |
-| `app/engine.py`, `app/resumption.py`, `app/cleanup.py` | 실행 상태 전이, 재개, 정리·제출 규칙 |
-| `app/service.py`, `app/storage.py` | 비동기 작업, 중복 요청 처리, SQLite 저장 |
-| `app/catalog.py`, `app/draft_content.py`, `app/draft_generator.py` | 승인 절차, 전사문 기반 초안, 전용 AI 초안 생성 |
-| `app/adapters.py`, `app/scripted_demo.py` | 센서·LED·음성 어댑터, 대본 시연 |
+[백엔드 통합 PR 기록](https://github.com/HandsOn-ondevice/HandsOn-Backend/pulls?q=is%3Apr+is%3Amerged)
